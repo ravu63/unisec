@@ -60,6 +60,8 @@ elsewhere if you need proof against that.
 - Repositories are cloned to a temporary directory and removed after the scan.
 - Keys come from the environment. They are never stored in the database and never passed to external scanners.
 - Package names and versions go to OSV, and detected service versions go to NVD. `UNISEC_OFFLINE=1` stops both.
+- The lists of flaws that attackers use are downloaded complete, once a day. Nobody is asked about a single CVE, because that
+  would tell them which ones you have. `UNISEC_OFFLINE=1` stops this too.
 - Reports list weaknesses in your systems. Treat them as confidential.
 
 ## AI assistant

@@ -9,9 +9,9 @@ export const label = (s: string) => s.replaceAll("_", " ");
 export type Me = { username: string; role: "viewer" | "analyst" | "admin"; ai: boolean };
 export type Asset = { id: number; name: string; kind: string; target: string; ports: string | null; authorized: boolean; authorized_by: string; authorization_note: string; authorized_at: string };
 export type Scan = { id: number; asset_id: number; asset: string; kind: string; status: string; requested_by: string; error: string | null; checks: Record<string, string>; finding_count: number; created_at: string; finished_at: string | null };
-export type Finding = { id: number; title: string; severity: string; status: string; asset: string; kind: string; location: string; cve: string | null; cwe: string | null; cvss: number | null; description: string; remediation: string; evidence: string; references: string[]; source: string; first_seen: string; last_seen: string };
+export type Finding = { id: number; title: string; severity: string; status: string; asset: string; kind: string; location: string; cve: string | null; cwe: string | null; cvss: number | null; exploited: boolean; epss: number | null; description: string; remediation: string; evidence: string; references: string[]; source: string; first_seen: string; last_seen: string };
 
-export type Plan = { asset_id: number; asset: string; leaks: number; findings: number; steps: { title: string; text: string; severity: string | null; places: string[]; link: string | null; code: { name: string; content: string }[] }[] };
+export type Plan = { asset_id: number; asset: string; leaks: number; findings: number; steps: { title: string; text: string; severity: string | null; exploited: boolean; places: string[]; link: string | null; code: { name: string; content: string }[] }[] };
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {

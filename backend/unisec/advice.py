@@ -48,7 +48,7 @@ def is_leak(f: FindingRow) -> bool:
 
 
 def suggest(rows: list[FindingRow]) -> list[dict]:
-    """One plan per asset with unresolved findings: leaks first, then by severity."""
+    """One plan per asset with unresolved findings: leaks, then what attackers already use, then by severity."""
     by_asset: dict[int, list[FindingRow]] = {}
     for f in rows:
         if f.status in ("open", "acknowledged") and f.severity != "info":
@@ -67,7 +67,7 @@ def _step(title: str, text: str, fs: list[FindingRow] = (), link: str | None = N
     if len(places) > MAX_PLACES:
         places = [*places[:MAX_PLACES], f"and {len(places) - MAX_PLACES} more"]
     return {"title": title, "text": text, "severity": min((f.severity for f in fs), key=SEVERITIES.index, default=None),
-            "places": places, "link": link, "code": list(code)}
+            "exploited": any(f.exploited for f in fs), "places": places, "link": link, "code": list(code)}
 
 
 def _problems(fs: list[FindingRow]) -> list[dict]:
@@ -82,9 +82,11 @@ def _problems(fs: list[FindingRow]) -> list[dict]:
             key = ("problem", f.rule_id, f.title if f.asset.kind == "code" else f.title.split(": ", 1)[0])
         groups.setdefault(key, []).append(f)
     steps = [_packages(key[1], found) if key[0] == "packages" else _service(key[1], found) if key[0] == "service"
-             else _step(key[2], found[0].remediation, found, _link(found[0])) for key, found in groups.items()]
+             else _step(key[2], _attacks(found) + found[0].remediation, found, _link(found[0])) for key, found in groups.items()]
     sizes = [len(found) for found in groups.values()]
-    order = sorted(range(len(steps)), key=lambda i: (SEVERITIES.index(steps[i]["severity"]), -sizes[i]))
+    chance = [max(f.epss or 0 for f in found) for found in groups.values()]
+    order = sorted(range(len(steps)), key=lambda i: (
+        not steps[i]["exploited"], SEVERITIES.index(steps[i]["severity"]), -round(chance[i], 1), -sizes[i]))
     chosen = [steps[i] for i in order[:MAX_PROBLEMS]]
     if rest := order[MAX_PROBLEMS:]:
         chosen.append(_step("Then look at the rest", f"{len(rest)} less urgent kinds of problem remain, with {sum(sizes[i] for i in rest)} "
@@ -96,14 +98,22 @@ def _link(f: FindingRow) -> str | None:
     return next((r for r in f.references or [] if str(r).startswith("https://")), None)
 
 
+def _attacks(fs: list[FindingRow]) -> str:
+    used = sorted({f.cve for f in fs if f.exploited})
+    if not used:
+        return ""
+    more = f" and {len(used) - 3} more" if len(used) > 3 else ""
+    return f"Do this now: attackers already use {', '.join(used[:3])}{more}. "
+
+
 def _known(fs: list[FindingRow]) -> str:
     return f"{len(fs)} known vulnerabilit{'y' if len(fs) == 1 else 'ies'}"
 
 
 def _service(evidence: str, fs: list[FindingRow]) -> dict:
     name = evidence.removeprefix("Detected ")
-    return _step(f"Update {name}", f"This version has {_known(fs)}, for example "
-                 f"{', '.join(f.cve for f in sorted(fs, key=lambda f: -(f.cvss or 0))[:3] if f.cve)}. Install the newest version from your "
+    return _step(f"Update {name}", f"{_attacks(fs)}This version has {_known(fs)}, for example "
+                 f"{', '.join(f.cve for f in sorted(fs, key=lambda f: (not f.exploited, -(f.cvss or 0)))[:3] if f.cve)}. Install the newest version from your "
                  "system or vendor. If that is a Linux distribution's package, it may be fixed already without a new version number: "
                  "check its changelog, then mark the findings as false positives.", fs, _link(fs[0]))
 
@@ -123,7 +133,7 @@ def _packages(path: str, fs: list[FindingRow]) -> dict:
             lines.append(f"{name}=={target}" if path.endswith(".txt") else f"{name}  {now} -> {target}")
             if _branch(Version(now)) != _branch(target):
                 big.append(name)
-    text = (f"{_known(fs)} in {len(by_package)} package{'s' * (len(by_package) > 1)}. ")
+    text = (f"{_attacks(fs)}{_known(fs)} in {len(by_package)} package{'s' * (len(by_package) > 1)}. ")
     if lines:
         text += ("The list shows the lowest versions that fix them. Newer versions can have problems of their own, which only the next scan "
                  "shows, so take the newest release you can. Remove packages you do not use instead. If a package only came in through "

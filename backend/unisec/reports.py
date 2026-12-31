@@ -10,7 +10,7 @@ from .schema import SEVERITIES
 from .service import finding_dict, stamp
 
 TYPES = {"json": "application/json", "csv": "text/csv", "pdf": "application/pdf"}
-COLUMNS = ["id", "severity", "status", "title", "asset", "kind", "location", "cve", "cvss", "cwe", "rule_id", "source",
+COLUMNS = ["id", "severity", "status", "title", "asset", "kind", "location", "cve", "cvss", "exploited", "epss", "cwe", "rule_id", "source",
            "first_seen", "last_seen", "description", "remediation", "evidence"]
 
 
@@ -68,6 +68,7 @@ def _pdf(head, data, plans) -> bytes:
         body.append(Paragraph(text(f"What to do first in {p['asset']}", 300), css["Heading2"]))
         for n, s in enumerate(p["steps"], 1):
             sev = f' <font color="{COLORS[s["severity"]]}">{s["severity"].upper()}</font>' if s["severity"] else ""
+            sev += f' <font color="{COLORS["critical"]}">USED IN ATTACKS</font>' if s["exploited"] else ""
             step = [Paragraph(f"{n}. {text(s['title'], 300)}{sev}", css["Heading4"]), Paragraph(text(s["text"]), small)]
             if s["link"]:
                 step.append(Paragraph(text(s["link"], 300), small))
@@ -82,7 +83,8 @@ def _pdf(head, data, plans) -> bytes:
     if data:
         body.append(Paragraph("All findings", css["Heading2"]))
     for d in data:
-        ids = ", ".join(filter(None, [d["cve"], d["cwe"], f"CVSS {d['cvss']}" if d["cvss"] is not None else None]))
+        ids = ", ".join(filter(None, [d["cve"], d["cwe"], f"CVSS {d['cvss']}" if d["cvss"] is not None else None,
+                                      "used in real attacks" if d["exploited"] else None]))
         body += [Paragraph(f'<font color="{COLORS[d["severity"]]}">{d["severity"].upper()}</font> {text(d["title"], 300)}',
                            css["Heading4"]),
                  Paragraph(text(f"{d['asset']} | {d['location']} | {d['status']}" + (f" | {ids}" if ids else ""), 600), small),

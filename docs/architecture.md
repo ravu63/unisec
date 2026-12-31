@@ -14,7 +14,7 @@ terminal ──> unisec (Typer) ───────────────┼
 | `engine.py` | Runs the checks of one scan and stores the result |
 | `scanners/` | One module per domain |
 | `tools.py` | Runs external programs, clones repositories, lists files |
-| `intel.py` | CVE and CVSS data from OSV and NVD |
+| `intel.py` | CVE and CVSS data from OSV and NVD, attack data from CISA and FIRST |
 | `schema.py`, `db.py` | The finding format and the tables |
 | `advice.py` | The action plan for the findings |
 | `auth.py`, `reports.py`, `ai.py` | Logins and roles, exports, the AI assistant |
@@ -64,6 +64,14 @@ def checks(target, ports=None):
 
 A new domain also needs an entry in `scanners/__init__.py` and in `schema.Kind`.
 
+## Changing the database
+
+Every start checks the version of the database and brings older ones up to date, in one transaction: either all of an update
+happens or none of it. A database that a newer version has used is refused.
+
+To change a table: edit `db.py`, add the next file in `migrations/versions`, and set `HEAD` in `db.py` to its number. Never
+edit a file that was part of a release. `tests/test_migrations.py` fails if the files and `db.py` do not agree.
+
 ## Dashboard
 
 `frontend/app` has one file per page. The components come from [Astryx](https://astryx.atmeta.com/), Meta's open-source
@@ -76,7 +84,6 @@ Astryx is in beta and may change between releases, so its versions are pinned ex
 
 ## Known limits
 
-- Tables are created automatically but never altered. Add Alembic before the first schema change after release.
 - Redis keeps no data on disk. Scans still queued when it restarts are marked as failed after two hours.
 - Reports contain at most 10,000 findings.
 - The PDF font covers Latin text. JSON and CSV have no such limit.

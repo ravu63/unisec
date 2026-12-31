@@ -5,7 +5,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from . import targets
-from .db import Asset, Audit, FindingRow, Scan, ScanFinding, utcnow
+from .db import Asset, Audit, FindingRow, Scan, ScanFinding, Threat, utcnow
 from .schema import SEVERITIES
 
 STALE = timedelta(hours=2)
@@ -108,7 +108,8 @@ def list_findings(db: Session, limit: int = 100, offset: int = 0, **filters) -> 
     s = findings_query(**filters)
     total = db.scalar(select(func.count()).select_from(s.with_only_columns(FindingRow.id).subquery()))
     rank = case({x: i for i, x in enumerate(SEVERITIES)}, value=FindingRow.severity)
-    rows = db.scalars(s.order_by(rank, FindingRow.id.desc()).limit(min(limit, MAX_ROWS)).offset(offset))
+    s = s.outerjoin(Threat, Threat.cve == FindingRow.cve)
+    rows = db.scalars(s.order_by(Threat.exploited_since.is_(None), rank, FindingRow.id.desc()).limit(min(limit, MAX_ROWS)).offset(offset))
     return list(rows), total
 
 
@@ -130,7 +131,7 @@ def summary(db: Session) -> dict:
 
 def finding_dict(f: FindingRow) -> dict:
     keys = ("id", "asset_id", "rule_id", "title", "severity", "status", "cvss", "cve", "cwe", "location", "description",
-            "remediation", "evidence", "references", "source")
+            "remediation", "evidence", "references", "source", "exploited", "epss")
     return {k: getattr(f, k) for k in keys} | {
         "asset": f.asset.name, "kind": f.asset.kind, "first_seen": stamp(f.first_seen), "last_seen": stamp(f.last_seen)}
 

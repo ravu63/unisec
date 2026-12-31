@@ -10,7 +10,7 @@ All settings are environment variables. With Docker, put them in `.env`.
 | `CELERY_BROKER_URL` | not set | Redis URL. Not set: the API process runs the scans itself |
 | `UNISEC_ALLOW_PRIVATE` | `0` | `1` allows loopback and private addresses |
 | `UNISEC_SCAN_ROOT` | not set | The only directory whose content may be scanned by path |
-| `UNISEC_OFFLINE` | `0` | `1` sends nothing to OSV and NVD |
+| `UNISEC_OFFLINE` | `0` | `1` contacts neither OSV and NVD nor the lists of attacks |
 | `UNISEC_SEMGREP_CONFIG` | bundled rules | A rule file or registry pack |
 | `UNISEC_AWS_REGIONS` | default region | Comma-separated list |
 | `UNISEC_COOKIE_SECURE` | `1` | `0` sends the session cookie over plain HTTP. For local tests only |
@@ -42,7 +42,7 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `suggest ASSET` | What to do about the findings, step by step |
 | `explain FINDING` | AI explanation |
 | `user-add NAME` | Create a dashboard user. `--role viewer\|analyst\|admin` |
-| `init-db` | Create the tables |
+| `init-db` | Create the tables, or update those of an older version. Every command and the API do this too |
 
 `scan`, `assets`, `scans`, `findings` and `suggest` accept `--json`. Exit codes: 0 success, 1 error or failed scan, 2 wrong usage or
 `--fail-on` reached.

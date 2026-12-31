@@ -97,8 +97,16 @@ alone, without the AI assistant, and leaves out findings of severity `info`.
 
 1. **Leaked credentials**: which one to replace and where, then how to clean the files and the Git history. unisec does not
    store the credentials, so the plan finds them in the history by the text around them.
-2. **Everything else, by severity**: one step for each kind of problem, one for each outdated service, and one upgrade list
-   for each dependency file. A plan shows at most 15 of these and says how much is left.
+2. **What attackers already use**: vulnerabilities on [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+   of flaws seen in real attacks, whatever their severity.
+3. **Everything else, by severity.** Within a severity, the more likely attack comes first, by its
+   [EPSS](https://www.first.org/epss/) score: the chance of an attack somewhere in the next 30 days.
+
+There is one step for each kind of problem, one for each outdated service, and one upgrade list for each dependency file. A
+plan shows at most 15 of these after the leaks and says how much is left.
+
+Each scan refreshes the attack data of all unresolved findings, at most once a day, and shows the result as `attack-data`.
+Only findings with a CVE number have such data. A flaw that is not on the list can still be used by attackers.
 
 The upgrade list names the lowest version that fixes every vulnerability found. A newer version can have problems of its
 own, which only the next scan shows. The plan does not check that the versions work together.

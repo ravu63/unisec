@@ -24,7 +24,7 @@ export const options = (list: readonly string[]) => list.map((value) => ({ value
 
 const COLOURS: Record<string, ComponentProps<typeof Badge>["variant"]> = {
   critical: "error", high: "orange", medium: "yellow", low: "blue",
-  completed: "success", failed: "error", running: "info",
+  completed: "success", "used in attacks": "red", failed: "error", running: "info",
 };
 export const Tag = ({ value }: { value: string }) => <Badge label={label(value)} variant={COLOURS[value] ?? "neutral"} style={{ flexShrink: 0 }} />;
 

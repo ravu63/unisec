@@ -44,7 +44,7 @@ Most scanners hand you a list and wish you luck. This is what 28 findings look l
   </picture>
 </p>
 
-Leaked passwords come first, because clean code does not help while the old password still works. Twenty-one package warnings become one list you can paste. The same mistake in ten files is one step with ten places. The PDF report opens with this plan too, for the people who only read page one.
+Leaked passwords come first, because clean code does not help while the old password still works. Then whatever attackers already use in the real world, even if its score looks harmless. Twenty-one package warnings become one list you can paste. The same mistake in ten files is one step with ten places. The PDF report opens with this plan too, for the people who only read page one.
 
 ## Numbers
 
@@ -122,6 +122,14 @@ npm run dev
 
 </details>
 
+**Updating:** take a backup of the database, get the new version, and start it. Your data is kept and updated by itself.
+
+```sh
+docker compose exec postgres pg_dump -U unisec unisec > backup.sql
+git pull
+docker compose up -d --build
+```
+
 ## Commands
 
 Everything the dashboard does, without the dashboard. In Docker, put `docker compose exec worker` in front.
@@ -156,6 +164,9 @@ About 8,000 polite requests, 25 per second. Impolite would be faster.
 **It found something that is not a problem.**
 Mark it as a false positive. It remembers.
 
+**How does it know what attackers use?**
+From public lists: CISA for attacks that happened, EPSS for attacks that are likely. It downloads the complete lists, so nobody learns which flaws you have.
+
 **Do I need an AI key?**
 No. The to-do list is made without one.
 
@@ -175,4 +186,4 @@ Tests: `uv run pytest` in `backend`. They contact no outside host. The full stac
 
 The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
 
-This product uses data from the NVD API but is not endorsed or certified by the NVD.
+This product uses data from the NVD API but is not endorsed or certified by the NVD. Attack data comes from CISA's Known Exploited Vulnerabilities catalog and from EPSS by FIRST.

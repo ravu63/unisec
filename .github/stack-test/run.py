@@ -33,7 +33,8 @@ FIXTURES = {
 SCANS = [
     ("web", "http://target:8080/", None, {"headers", "exposed-files", "input-handling", "nuclei"},
      {"web.exposed", "web.xss.reflected", "nuclei.git-config"}),
-    ("network", "target", "8080", {"ports", "exposure", "cve"}, {"network.port.open", "cve.CVE-2021-23017"}),
+    ("network", "target", "8080", {"ports", "exposure", "cve", "attack-data"},
+     {"network.port.open", "cve.CVE-2021-23017"}),
     ("network", "redis", "6379", {"ports", "exposure", "configuration"}, {"network.noauth.redis"}),
     ("code", "/scan/code", None, {"code-patterns", "secrets", "history", "dependencies", "semgrep", "gitleaks"},
      {"code.py.shell", "dependency.GHSA", "semgrep.python-request-to-path", "history.secret"}),
@@ -87,12 +88,15 @@ def main():
             if s["status"] in ("queued", "running"):
                 continue
             kind, target, _, need, rules = ids.pop(i)
-            found = {f["rule_id"] for f in call(f"/findings?scan_id={i}&limit=200")["items"]}
+            items = call(f"/findings?scan_id={i}&limit=200")["items"]
+            found = {f["rule_id"] for f in items}
             print(f"\n{kind} {target}: {s['status']} after {time.time() - start:.0f} s, {s['finding_count']} findings")
             for name, result in s["checks"].items():
                 print(f"  {name}: {result}")
             print("  " + ", ".join(sorted(found)), flush=True)
             problems += [f"{kind} {target}: {c} ended as {s['checks'].get(c)}" for c in sorted(need) if s["checks"].get(c) != "ok"]
+            if target == "target" and not items[0]["exploited"]:
+                problems.append("the flaw that attackers use is not listed first")
             problems += [f"{kind} {target}: no finding {r}" for r in sorted(rules) if not any(f.startswith(r) for f in found)]
         time.sleep(5)
     problems += [f"scan {i} of {s[1]} did not finish" for i, s in ids.items()]

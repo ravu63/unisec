@@ -117,7 +117,7 @@ function Item({ f, me, reload }: { f: Finding; me: ReturnType<typeof useMe>; rel
         defaultIsOpen={false}
         trigger={
           <VStack gap={0.5}>
-            <HStack gap={2} align="center"><Tag value={f.severity} /><Text weight="semibold" className="wrap">{f.title}</Text></HStack>
+            <HStack gap={2} align="center"><Tag value={f.severity} />{f.exploited && <Tag value="used in attacks" />}<Text weight="semibold" className="wrap">{f.title}</Text></HStack>
             <Soft>{label(f.status)} in {f.asset}, {f.location}</Soft>
           </VStack>
         }
@@ -128,6 +128,7 @@ function Item({ f, me, reload }: { f: Finding; me: ReturnType<typeof useMe>; rel
             <MetadataListItem label="How to fix it"><Text className="text">{f.remediation}</Text></MetadataListItem>
             {f.evidence && <MetadataListItem label="Evidence"><Code className="wrap">{f.evidence}</Code></MetadataListItem>}
             {ids && <MetadataListItem label="Classification">{ids}</MetadataListItem>}
+            {f.epss !== null && <MetadataListItem label="Risk of attack">{f.exploited ? "Attackers already use this. " : ""}Chance of an attack somewhere in the next 30 days: {f.epss < 0.01 ? "under 1" : Math.round(f.epss * 100)}%</MetadataListItem>}
             {f.references.length > 0 && (
               <MetadataListItem label="References">
                 <VStack gap={1}>{f.references.map((r) => (/^https?:\/\//.test(r) ? <Link key={r} href={r} isExternalLink hasUnderline className="wrap">{r}</Link> : <Text key={r} className="wrap">{r}</Text>))}</VStack>

@@ -9,7 +9,7 @@ import typer
 from sqlalchemy import select
 
 from . import advice, ai, auth, engine, reports, service
-from .db import Asset, FindingRow, Scan, init_db, session
+from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
 from .schema import SEVERITIES
 
 app = typer.Typer(no_args_is_help=True, help="Unified vulnerability scanner. Scan only what you are authorised to scan.")
@@ -163,7 +163,7 @@ def suggest(asset_id: int, as_json: Json = False):
         typer.echo("Nothing to do.")
     for plan in plans:
         for n, s in enumerate(plan["steps"], 1):
-            typer.secho(f"\n{n}. {s['title']}" + (f" ({s['severity']})" if s["severity"] else ""), bold=True)
+            typer.secho(f"\n{n}. {s['title']}" + (f" ({s['severity']}{', used in attacks' if s['exploited'] else ''})" if s["severity"] else ""), bold=True)
             typer.echo("   " + "\n   ".join(filter(None, [s["text"], s["link"], *(f"- {p}" for p in s["places"])])))
             for c in s["code"]:
                 typer.echo(f"\n--- {c['name']} ---\n{c['content']}")
@@ -190,14 +190,14 @@ def user_add(username: str, role: Annotated[str, typer.Option(help="viewer, anal
 
 @app.command("init-db")
 def init_database():
-    """Create the database tables."""
+    """Create the database tables, or update those of an older version. Every other command does this too."""
     typer.echo("Database is ready.")
 
 
 def main():
     try:
         app()
-    except service.Problem as e:
+    except (service.Problem, NewerDatabase) as e:
         typer.secho(str(e), fg="red", err=True)
         sys.exit(1)
 

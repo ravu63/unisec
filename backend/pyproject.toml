@@ -19,6 +19,7 @@ dependencies = [
   "cvss>=3.3",
   "boto3>=1.35",
   "reportlab>=4.2",
+  "alembic>=1.13",
 ]
 
 [project.scripts]

@@ -1,10 +1,14 @@
 from datetime import UTC, datetime
 from functools import lru_cache
+from pathlib import Path
 
-from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint, create_engine
+from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
 
 from . import config
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+HEAD = "0002"  # the newest file in migrations/versions
 
 
 def utcnow() -> datetime:
@@ -62,6 +66,15 @@ class Scan(Base):
     asset: Mapped[Asset] = relationship()
 
 
+class Threat(Base):
+    """What public sources say about attacks on a CVE. Refreshed by scans."""
+    __tablename__ = "threats"
+    cve: Mapped[str] = mapped_column(String(64), primary_key=True)
+    exploited_since: Mapped[str | None] = mapped_column(String(10))  # date it was added to CISA's list of exploited CVEs
+    epss: Mapped[float | None]  # probability of an attack in the next 30 days, 0 to 1
+    checked_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
 class FindingRow(Base):
     __tablename__ = "findings"
     __table_args__ = (UniqueConstraint("asset_id", "fingerprint"), Index("ix_finding_filter", "status", "severity"))
@@ -84,6 +97,15 @@ class FindingRow(Base):
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
     asset: Mapped[Asset] = relationship()
+    threat: Mapped[Threat | None] = relationship(primaryjoin="foreign(FindingRow.cve) == Threat.cve", viewonly=True, lazy="joined")
+
+    @property
+    def exploited(self) -> bool:
+        return bool(self.threat and self.threat.exploited_since)
+
+    @property
+    def epss(self) -> float | None:
+        return self.threat.epss if self.threat else None
 
 
 class ScanFinding(Base):
@@ -108,9 +130,36 @@ def _engine(url: str):
     return create_engine(url, pool_pre_ping=True)
 
 
+class NewerDatabase(RuntimeError):
+    pass
+
+
+def _version(con) -> str | None:
+    return con.scalar(text("SELECT version_num FROM alembic_version")) if inspect(con).has_table("alembic_version") else None
+
+
 def init_db() -> None:
-    # shortcut: create_all never alters existing tables, add Alembic before the first schema change after release
-    Base.metadata.create_all(_engine(config.database_url()))
+    """Create the tables, or bring those of an older release up to date. All or nothing; existing data stays."""
+    engine = _engine(config.database_url())
+    with engine.connect() as con:
+        if _version(con) == HEAD:
+            return
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    with engine.begin() as con:
+        # One process at a time. SQLite would otherwise commit after every statement and could stop halfway.
+        con.execute(text("SELECT pg_advisory_xact_lock(7203150)" if engine.dialect.name == "postgresql" else "BEGIN IMMEDIATE"))
+        settings = Config()
+        settings.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
+        settings.attributes["connection"] = con
+        version = _version(con)
+        if version and version not in {s.revision for s in ScriptDirectory.from_config(settings).walk_revisions()}:
+            raise NewerDatabase("This database was used by a newer version of unisec. Install that version again, or a later one.")
+        if not version and inspect(con).has_table("findings"):
+            command.stamp(settings, "0001")  # made by release 0.1.0, which kept no version
+        command.upgrade(settings, "head")
 
 
 def session() -> Session:

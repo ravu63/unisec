@@ -30,7 +30,7 @@ export function Plans({ query, items }: { query: string; items: Finding[] }) {
           <VStack gap={5} as="ol" style={{ listStyle: "none", padding: 0, margin: 0 }}>
             {p.steps.map((s, i) => (
               <VStack key={s.title} gap={2} as="li">
-                <HStack gap={2} align="center"><Heading level={3} className="wrap">{i + 1}. {s.title}</Heading>{s.severity && <Tag value={s.severity} />}</HStack>
+                <HStack gap={2} align="center"><Heading level={3} className="wrap">{i + 1}. {s.title}</Heading>{s.severity && <Tag value={s.severity} />}{s.exploited && <Tag value="used in attacks" />}</HStack>
                 <Text as="p" className="wrap">{s.text}</Text>
                 {s.link && <Link href={s.link} isExternalLink hasUnderline className="wrap">{new URL(s.link).hostname}</Link>}
                 {s.places.length > 0 && <ul className="places">{s.places.map((x) => <li key={x} className="wrap">{x}</li>)}</ul>}

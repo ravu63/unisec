@@ -1,7 +1,10 @@
-"""Vulnerability intelligence: public CVE data from OSV and NVD.
+"""Vulnerability intelligence: public CVE data from OSV and NVD, attack data from CISA and FIRST.
 
 Only package names/versions and service names/versions leave the machine. UNISEC_OFFLINE=1 stops that too.
 """
+import csv
+import gzip
+import io
 import re
 import time
 
@@ -14,6 +17,8 @@ from .schema import CheckSkipped, Finding, severity_from_cvss
 
 OSV = "https://api.osv.dev/v1"
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+EPSS = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 MAX_CVES_PER_SERVICE = 25
 WORDS = {"CRITICAL": 9.0, "HIGH": 7.0, "MODERATE": 4.0, "MEDIUM": 4.0, "LOW": 1.0}
 
@@ -113,3 +118,20 @@ def nvd_finding(cve: dict, cpe: str) -> Finding:
           "that version, so confirm the installed package first.",
         remediation=f"Update {product} to a version without this CVE, or confirm that your vendor's fix is installed.",
         references=[f"https://nvd.nist.gov/vuln/detail/{cve['id']}"])
+
+
+def attack_data(cves: set[str]) -> dict[str, tuple[str | None, float | None]]:
+    """CVE -> (date it was listed as exploited, probability of an attack within 30 days).
+
+    Downloads the complete lists: asking for single CVEs would tell others which ones we have.
+    """
+    with _client() as c:
+        kev, epss = c.get(KEV, follow_redirects=True), c.get(EPSS, follow_redirects=True)
+    kev.raise_for_status()
+    epss.raise_for_status()
+    exploited = {v["cveID"]: str(v["dateAdded"])[:10] for v in kev.json()["vulnerabilities"]}
+    rows = csv.reader(io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(epss.content)), "utf-8"))
+    chance = {r[0]: float(r[1]) for r in rows if len(r) == 3 and r[0] in cves}
+    if not exploited or (cves and not chance and len(cves) > 20):
+        raise ValueError("the attack data has an unexpected form")
+    return {cve: (exploited.get(cve), chance.get(cve)) for cve in cves}

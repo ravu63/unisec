@@ -1,10 +1,14 @@
 """The one scanning engine. The API worker and the CLI both end up in execute()."""
 import logging
+import re
 from collections.abc import Callable
+from datetime import timedelta
 
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 
-from .db import Asset, FindingRow, Scan, ScanFinding, session, utcnow
+from . import intel
+from .db import Asset, FindingRow, Scan, ScanFinding, Threat, session, utcnow
 from .scanners import SCANNERS
 from .schema import SEVERITIES, CheckSkipped, Finding
 
@@ -56,6 +60,7 @@ def execute(scan_id: int) -> None:
         try:
             findings, scan.checks = run_checks(asset.kind, asset.target, asset.ports)
             _store(db, scan, asset, findings)
+            scan.checks = scan.checks | {"attack-data": _refresh_threats(db)}
             scan.status = "completed"
         except Exception as e:
             db.rollback()
@@ -89,3 +94,26 @@ def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> None:
         if fp not in seen and row.status in ("open", "acknowledged") and scan.checks.get(row.source) == "ok":
             row.status = "fixed"
     scan.finding_count = len(findings)
+
+
+def _refresh_threats(db) -> str:
+    """Once a day, for every unresolved CVE of every asset: attacks also start on old findings."""
+    cves = {c for c in db.scalars(select(FindingRow.cve).where(FindingRow.status.in_(("open", "acknowledged"))).distinct())
+            if c and re.fullmatch(r"CVE-\d{4}-\d{4,}", c)}
+    if not cves:
+        return "skipped: no finding has a CVE"
+    if cves <= set(db.scalars(select(Threat.cve).where(Threat.checked_at > utcnow() - timedelta(days=1)))):
+        return "ok"
+    try:
+        data = intel.attack_data(cves)
+    except CheckSkipped as e:
+        return f"skipped: {e}"
+    except Exception as e:  # the scan itself is fine; the ranking keeps what it knew
+        log.exception("no attack data")
+        return f"error: {type(e).__name__}: {e}"[:500]
+    insert = postgresql.insert if db.get_bind().dialect.name == "postgresql" else sqlite.insert
+    # sorted, so that two scans finishing together cannot block each other
+    add = insert(Threat).values([{"cve": c, "exploited_since": k, "epss": p, "checked_at": utcnow()} for c, (k, p) in sorted(data.items())])
+    db.execute(add.on_conflict_do_update(index_elements=["cve"], set_={
+        c: add.excluded[c] for c in ("exploited_since", "epss", "checked_at")}))
+    return "ok"

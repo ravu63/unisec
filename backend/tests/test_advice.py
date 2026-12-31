@@ -9,16 +9,17 @@ from test_code import commit, git
 from test_platform import NOTE, PASSWORD, add, cli_run, client, login, scan  # noqa: F401
 
 from unisec import advice, reports
-from unisec.db import Asset, FindingRow
+from unisec.db import Asset, FindingRow, Threat
 
 AZURE = "Rb3+" * 22 + "=="
 
 
 def finding(rule="secret", title="Hard-coded credential in source code", location="a.py:1", evidence="x = '[redacted]'", **kw):
-    kind = kw.pop("kind", "code")
+    kind, threat = kw.pop("kind", "code"), kw.pop("threat", None)
     f = FindingRow(asset_id=1, rule_id=rule, title=title, location=location, evidence=evidence, references=[],
                    **{"cwe": "CWE-798", "status": "open", "severity": "high", "remediation": "Fix it.", **kw})
     f.asset = Asset(name="Shop", kind=kind, target="x")
+    f.threat = threat
     return f
 
 
@@ -56,6 +57,22 @@ def test_leaks_first_then_by_severity_and_equal_problems_together():
         "Replace the other credential", "Take the credentials out of the files", "Public bucket", "SQL", "Weak hash", "Scan again"]
     assert plan["steps"][2]["places"] == ["arn:1", "arn:2"]
     assert (plan["leaks"], plan["findings"], plan["steps"][3]["severity"]) == (1, 6, "high")
+
+
+def test_what_attackers_use_comes_before_what_only_looks_worse():
+    used, likely = Threat(cve="CVE-2023-44487", exploited_since="2023-10-10", epss=0.99), Threat(cve="CVE-2", epss=0.5)
+    rows = [problem("code.sql", "SQL", "critical"), problem("r.b", "Unlikely", "medium"), problem("r.c", "Likely", "medium", threat=likely),
+            finding("cve.CVE-2023-44487", "nginx", "h:80", "Detected f5 nginx 1.18.0", cve="CVE-2023-44487", cvss=5.0, kind="network",
+                    severity="medium", cwe=None, threat=used), finding()]
+    [plan] = advice.suggest(rows)
+    assert [s["title"] for s in plan["steps"]] == ["Replace the other credential", "Take the credentials out of the files",
+                                                   "Update f5 nginx 1.18.0", "SQL", "Likely", "Unlikely", "Scan again"]
+    assert plan["steps"][2]["exploited"]
+    assert plan["steps"][2]["text"].startswith("Do this now: attackers already use CVE-2023-44487. ")
+    assert not plan["steps"][3]["exploited"]
+    text = pdf_text(*rows)
+    assert "Update f5 nginx 1.18.0 MEDIUM USED IN ATTACKS" in text
+    assert "used in real attacks" in text
 
 
 def test_a_plan_stays_short():
