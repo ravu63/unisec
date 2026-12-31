@@ -29,6 +29,7 @@ def test_nuclei_templates_that_only_read_may_run(http):
     {"http": [{"path": ["{{BaseURL}}/"]}, {"raw": ["DELETE /users/1 HTTP/1.1\nHost: {{Hostname}}\n"]}]},  # one is enough
     {"http": [{"raw": ["{{verb}} / HTTP/1.1\nHost: {{Hostname}}\n"]}]},
     {"http": [{"path": ["https://api.example.com/?q={{token}}"]}]},  # another host
+    {"http": [{"raw": ["@Host: https://other.example\nGET / HTTP/1.1\nHost: x\n"]}]},
     {"http": [{"path": ["{{BaseURL}}/run?cmd=id"]}]},
     {"http": [{"path": ["{{BaseURL}}/?url=http://interact.sh"]}]},
     {"http": [{"path": ["{{BaseURL}}/"], "body": "x"}]},

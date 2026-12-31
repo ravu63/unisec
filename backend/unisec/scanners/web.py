@@ -380,7 +380,11 @@ def only_reads(template: dict) -> bool:
         if NOT_A_READ.search(f"{r.get('path')} {r.get('raw')}"):
             return False
         for raw in r.get("raw") or []:
-            first = next((x for x in str(raw).splitlines() if x.strip() and not x.startswith("@")), "").split()
+            lines = [x.strip() for x in str(raw).splitlines() if x.strip()]
+            # "@Host:" sends the request somewhere else
+            if any(x.startswith("@") and not x.lower().startswith(("@timeout", "@once")) for x in lines):
+                return False
+            first = next((x for x in lines if not x.startswith("@")), "").split()
             if len(first) < 2 or first[0] not in READS or not first[1].startswith(("/", "{{BaseURL}}", "{{RootURL}}", "{{path}}")):
                 return False
     return True
