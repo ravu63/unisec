@@ -21,7 +21,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="unisec", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="unisec", version="0.2.0", lifespan=lifespan)
 
 
 @app.exception_handler(Problem)

@@ -22,7 +22,7 @@ TIMEOUT = 10
 MAX_BODY = 500_000
 MAX_PROBES = 24
 PAUSE = 0.05
-UA = "unisec/0.1 (authorised security scan)"
+UA = "unisec/0.2 (authorised security scan)"
 
 
 @dataclass
