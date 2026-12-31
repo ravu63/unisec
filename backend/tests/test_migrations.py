@@ -3,10 +3,10 @@ import shutil
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, text
 
 from unisec import config, db
-from unisec.db import Asset, User, init_db, session
+from unisec.db import init_db, session
 
 
 @pytest.fixture
@@ -24,16 +24,16 @@ def old_release(engine, monkeypatch, tmp_path):
         init_db()
     with engine.begin() as con:
         con.execute(text("DROP TABLE alembic_version"))
-    with session() as s:
-        s.add_all([User(username="ana", password_hash="h", role="admin"),
-                   Asset(name="a", kind="web", target="t", authorized_by="x", authorization_note="n")])
-        s.commit()
+    with engine.begin() as con:  # plain SQL: the classes describe the newest tables
+        con.execute(text("INSERT INTO users (username, password_hash, role, created_at) VALUES ('ana', 'h', 'admin', '2026-01-01')"))
+        con.execute(text("INSERT INTO assets (name, kind, target, authorized, authorized_by, authorization_note, authorized_at, created_at)"
+                         " VALUES ('a', 'web', 't', TRUE, 'x', 'n', '2026-01-01', '2026-01-01')"))
     return engine
 
 
 def names():
     with session() as s:
-        return [u.username for u in s.scalars(select(User))], [a.name for a in s.scalars(select(Asset))]
+        return list(s.scalars(text("SELECT username FROM users"))), list(s.scalars(text("SELECT name FROM assets")))
 
 
 def test_new_database_has_exactly_the_tables_of_the_code(engine):

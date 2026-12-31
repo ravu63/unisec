@@ -1,3 +1,4 @@
+import threading
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
@@ -7,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from . import advice, ai, auth, config, engine, reports, service
+from . import advice, ai, auth, config, engine, jobs, reports, service
 from .db import Asset, Audit, FindingRow, Scan, User, init_db, session
 from .schema import Kind, Severity, Status
 from .service import Problem
@@ -18,7 +19,10 @@ COOKIE = "unisec_session"
 @asynccontextmanager
 async def lifespan(_app):
     init_db()
+    stop = threading.Event()
+    threading.Thread(target=jobs.run_schedule, args=(stop,), daemon=True, name="schedule").start()
     yield
+    stop.set()
 
 
 app = FastAPI(title="unisec", version="0.2.0", lifespan=lifespan)
@@ -77,6 +81,10 @@ class NewAsset(BaseModel):
 class Authorization(BaseModel):
     authorized: bool
     note: str = Field("", max_length=2000)
+
+
+class Schedule(BaseModel):
+    every: Literal["daily", "weekly", "monthly"] | None
 
 
 class NewScan(BaseModel):
@@ -151,6 +159,11 @@ def authorize(asset_id: int, body: Authorization, user: Analyst, db: Db):
     return service.asset_dict(service.set_authorized(db, user.username, asset_id, body.authorized, body.note))
 
 
+@app.put("/api/assets/{asset_id}/schedule")
+def schedule(asset_id: int, body: Schedule, user: Analyst, db: Db):
+    return service.asset_dict(service.set_schedule(db, user.username, asset_id, body.every))
+
+
 @app.get("/api/scans")
 def scans(_u: Viewer, db: Db, asset_id: int | None = None, limit: Annotated[int, Query(ge=1, le=500)] = 50):
     service.reap(db)
@@ -167,15 +180,7 @@ def scan(scan_id: int, _u: Viewer, db: Db):
 @app.post("/api/scans", status_code=202)
 def start_scan(body: NewScan, user: Analyst, db: Db, background: BackgroundTasks):
     row = service.create_scan(db, user.username, body.asset_id)
-    if config.broker_url():
-        from .worker import scan as task
-        try:
-            task.delay(row.id)
-        except Exception as e:
-            row.status, row.error = "failed", "The job queue is not reachable"
-            db.commit()
-            raise Problem(row.error, 503) from e
-    else:
+    if not jobs.enqueue(db, row):
         background.add_task(engine.execute, row.id)
     return service.scan_dict(row)
 

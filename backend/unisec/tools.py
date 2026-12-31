@@ -14,7 +14,7 @@ from . import targets
 from .schema import CheckSkipped
 
 # Scanners must not inherit database, AI or cloud credentials.
-SECRET_ENV = ("DATABASE_URL", "CELERY_", "OPENAI_", "AWS_", "NVD_", "POSTGRES_")
+SECRET_ENV = ("DATABASE_URL", "CELERY_", "OPENAI_", "AWS_", "NVD_", "POSTGRES_", "UNISEC_WEBHOOK", "UNISEC_SMTP", "UNISEC_MAIL")
 
 
 def available(name: str) -> str | None:

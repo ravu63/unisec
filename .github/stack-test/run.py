@@ -44,10 +44,11 @@ SCANS = [
 session = ""
 
 
-def call(path, body=None):
+def call(path, body=None, method=None):
     global session
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(BASE + path, data, {"Content-Type": "application/json", "Cookie": session})
+    req = urllib.request.Request(BASE + path, data, {"Content-Type": "application/json", "Cookie": session},
+                                 method=method)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             # by hand: cookie jars rightly refuse to return a Secure cookie over plain HTTP
@@ -56,6 +57,20 @@ def call(path, body=None):
     except urllib.error.HTTPError as e:
         sys.exit(f"{path}: HTTP {e.code} {e.read().decode()[:300]}")
     return json.loads(raw) if raw.startswith((b"{", b"[")) else raw
+
+
+def automatic_scan(asset):
+    """The schedule starts a scan without anybody asking. The clock is turned forward in the database."""
+    call(f"/assets/{asset}/schedule", {"every": "daily"}, "PUT")
+    subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "unisec", "-qc",
+                    f"UPDATE assets SET next_scan_at = now() at time zone 'utc' - interval '1 minute' WHERE id = {int(asset)}"], check=True)
+    for _ in range(40):
+        time.sleep(5)
+        mine = [s for s in call(f"/scans?asset_id={asset}") if s["requested_by"] == "schedule"]
+        if mine and mine[0]["status"] in ("completed", "failed"):
+            print(f"\nautomatic scan: {mine[0]['status']}")
+            return [] if mine[0]["status"] == "completed" and len(mine) == 1 else [f"automatic scans: {mine}"]
+    return ["the automatic scan did not start"]
 
 
 def main():
@@ -80,6 +95,8 @@ def main():
         kind, target, ports, *_ = scan
         asset = call("/assets", {"kind": kind, "target": target, "ports": ports, "authorization": NOTE})
         ids[call("/scans", {"asset_id": asset["id"]})["id"]] = scan
+        if target == "redis":
+            quick = asset["id"]
 
     problems, start = [], time.time()
     while ids and time.time() - start < LIMIT:
@@ -101,6 +118,7 @@ def main():
         time.sleep(5)
     problems += [f"scan {i} of {s[1]} did not finish" for i, s in ids.items()]
 
+    problems += automatic_scan(quick)
     log = subprocess.run(["docker", "compose", "logs", "target"], check=True, capture_output=True, text=True).stdout
     problems += [f"the web scan sent something other than a read: {line}" for line in log.splitlines()
                  if "NOT A READ" in line and "OPTIONS" not in line][:20]

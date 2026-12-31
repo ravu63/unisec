@@ -23,6 +23,7 @@ const HINT: Record<string, string> = {
   code: "https://github.com/you/repo or a server directory",
   cloud: "Git URL, server directory, or aws:123456789012",
 };
+const REPEAT = [{ value: "off", label: "No automatic scans" }, { value: "daily", label: "Scan every day" }, { value: "weekly", label: "Scan every week" }, { value: "monthly", label: "Scan every 30 days" }];
 const WHO = "Who authorised this scan, and on what basis?";
 
 export default function Assets() {
@@ -51,6 +52,8 @@ export default function Assets() {
   }
   const authorize = (a: Asset, note: string) =>
     run(async () => { await api(`/assets/${a.id}`, "PATCH", { authorized: !a.authorized, note }); reload(); });
+  const repeat = (a: Asset, every: string | null) =>
+    run(async () => { await api(`/assets/${a.id}/schedule`, "PUT", { every: every === "off" ? null : every }); reload(); });
   return (
     <>
       <Heading level={1}>Assets</Heading>
@@ -65,10 +68,14 @@ export default function Assets() {
           { key: "target", header: "Target", width: proportional(4, { minWidth: 220 }), renderCell: (a: Asset) => <><Code className="wrap">{a.target}</Code>{a.ports && <Soft>ports {a.ports}</Soft>}</> },
           { key: "authorized", header: "Authorisation", width: proportional(3, { minWidth: 200 }), renderCell: (a: Asset) => <>{a.authorized ? a.authorization_note : <Tag value="revoked" />}<Soft>{a.authorized_by}, {when(a.authorized_at)}</Soft></> },
           ...(canEdit ? [{ key: "actions", header: "Actions", width: pixel(210), renderCell: (a: Asset) => (
+            <VStack gap={2}>
             <HStack gap={2}>
               <Button size="sm" variant="primary" label="Scan" aria-label={`Scan ${a.name}`} isDisabled={busy || !a.authorized} onClick={() => run(async () => { await api("/scans", "POST", { asset_id: a.id }); router.push("/scans"); })} />
               <Button size="sm" label={a.authorized ? "Revoke" : "Authorise"} aria-label={`${a.authorized ? "Revoke" : "Authorise"} ${a.name}`} isDisabled={busy} onClick={() => (a.authorized ? authorize(a, "") : setAsking(a))} />
             </HStack>
+            {a.authorized && <Selector size="sm" isLabelHidden label={`Automatic scans of ${a.name}`} options={REPEAT} value={a.schedule ?? "off"} isDisabled={busy} onChange={(v: string | null) => repeat(a, v)} />}
+            {a.next_scan_at && <Soft>Next: {when(a.next_scan_at)}</Soft>}
+            </VStack>
           ) }] : []),
         ]} />
       )}

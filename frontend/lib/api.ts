@@ -7,7 +7,7 @@ export const KINDS = ["web", "network", "code", "cloud"] as const;
 export const label = (s: string) => s.replaceAll("_", " ");
 
 export type Me = { username: string; role: "viewer" | "analyst" | "admin"; ai: boolean };
-export type Asset = { id: number; name: string; kind: string; target: string; ports: string | null; authorized: boolean; authorized_by: string; authorization_note: string; authorized_at: string };
+export type Asset = { id: number; name: string; kind: string; target: string; ports: string | null; authorized: boolean; authorized_by: string; authorization_note: string; authorized_at: string; schedule: string | null; next_scan_at: string | null };
 export type Scan = { id: number; asset_id: number; asset: string; kind: string; status: string; requested_by: string; error: string | null; checks: Record<string, string>; finding_count: number; created_at: string; finished_at: string | null };
 export type Finding = { id: number; title: string; severity: string; status: string; asset: string; kind: string; location: string; cve: string | null; cwe: string | null; cvss: number | null; exploited: boolean; epss: number | null; description: string; remediation: string; evidence: string; references: string[]; source: string; first_seen: string; last_seen: string };
 

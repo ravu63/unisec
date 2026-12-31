@@ -15,6 +15,10 @@ All settings are environment variables. With Docker, put them in `.env`.
 | `UNISEC_AWS_REGIONS` | default region | Comma-separated list |
 | `UNISEC_COOKIE_SECURE` | `1` | `0` sends the session cookie over plain HTTP. For local tests only |
 | `NVD_API_KEY` | not set | Raises the NVD request limit |
+| `UNISEC_WEBHOOK_URL` | not set | Incoming webhook of Slack, Mattermost, Rocket.Chat or Discord. Others get JSON with a `text` |
+| `UNISEC_SMTP_URL` | not set | `smtp://user:password@host:587` (with STARTTLS) or `smtps://…:465`. `?tls=off` for a relay in your own network |
+| `UNISEC_MAIL_TO`, `UNISEC_MAIL_FROM` | not set | Receivers, separated by commas, and sender |
+| `UNISEC_URL` | not set | Address of the dashboard, for links in messages |
 | `OPENAI_API_KEY`, `OPENAI_MODEL` | not set | Both turn the AI assistant on |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Any service with the same chat API |
 | `UNISEC_NEW_PASSWORD` | not set | Password for `user-add` without a prompt |
@@ -35,6 +39,9 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `assets` | List assets |
 | `revoke ASSET` | Withdraw the authorisation |
 | `scan ASSET` | Scan now. `--fail-on SEVERITY` |
+| `schedule ASSET EVERY` | Scan automatically: `daily`, `weekly`, `monthly` or `off` |
+| `run-due` | Run the automatic scans that are due. Only needed without the dashboard, for example from cron |
+| `notify-test` | Send a test message |
 | `check PATH --authorization TEXT` | Check a repository in a pipeline without storing anything. `--base`, `--fail-on`, `--exclude`, `--sarif`, `--summary`, `--annotations` |
 | `scans` | Scan history |
 | `findings` | Search: `--asset-id`, `--scan-id`, `--kind`, `--severity`, `--status`, `--q`, `--limit` |
@@ -59,6 +66,7 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 | `GET /api/suggestions` | viewer |
 | `GET /api/report?fmt=pdf\|json\|csv` | viewer |
 | `POST /api/assets`, `PATCH /api/assets/{id}` | analyst |
+| `PUT /api/assets/{id}/schedule` | analyst |
 | `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |
 | `PATCH /api/findings/{id}` | analyst |
 | `POST /api/findings/{id}/explain`, `POST /api/ai/summary` | analyst |

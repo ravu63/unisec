@@ -8,7 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 from . import config
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-HEAD = "0002"  # the newest file in migrations/versions
+HEAD = "0003"  # the newest file in migrations/versions
 
 
 def utcnow() -> datetime:
@@ -48,6 +48,8 @@ class Asset(Base):
     authorized_by: Mapped[str] = mapped_column(String(200))
     authorization_note: Mapped[str] = mapped_column(Text)
     authorized_at: Mapped[datetime] = mapped_column(default=utcnow)
+    schedule: Mapped[str | None] = mapped_column(String(16))  # a key of service.EVERY; unset: no automatic scans
+    next_scan_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 

@@ -130,6 +130,17 @@ git pull
 docker compose up -d --build
 ```
 
+## While you sleep
+
+Set an asset to scan every day, week or month, and forget about it. unisec writes when something **new** turns up, not to say that all is well. It also writes when a scan stops working, and when attackers start to use a flaw you already know about.
+
+```sh
+unisec schedule 1 daily
+unisec notify-test             # after setting a chat webhook or a mail server in .env
+```
+
+Works with email, Slack, Mattermost and Discord. The message says what, not where: places and evidence stay in the dashboard.
+
 ## In your pull requests
 
 unisec can look at every pull request and say what is **new**. Old problems stay out of the way, and moved code does not count.
@@ -168,6 +179,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
+| `unisec schedule 1 weekly` | Scan it by itself from now on |
 | `unisec suggest 1` | What to do first |
 | `unisec findings --severity critical` | Search the findings |
 | `unisec status 17 false_positive` | Overrule the inspector |

@@ -10,6 +10,8 @@ from .schema import SEVERITIES
 
 STALE = timedelta(hours=2)
 MAX_ROWS = 10_000
+EVERY = {"daily": 1, "weekly": 7, "monthly": 30}  # days
+SCHEDULE = "schedule"  # who started an automatic scan
 
 
 class Problem(ValueError):
@@ -57,7 +59,21 @@ def set_authorized(db: Session, actor: str, asset_id: int, authorized: bool, not
             raise Problem("State who authorised scanning this asset and on what basis (at least 10 characters)")
         asset.authorized_by, asset.authorization_note, asset.authorized_at = actor, note.strip(), utcnow()
     asset.authorized = authorized
+    if not authorized:  # a later permission does not bring the automatic scans back by itself
+        asset.schedule = asset.next_scan_at = None
     audit(db, actor, "asset.authorize" if authorized else "asset.revoke", f"asset {asset.id}", note=note.strip())
+    db.commit()
+    return asset
+
+
+def set_schedule(db: Session, actor: str, asset_id: int, every: str | None) -> Asset:
+    asset = get(db, Asset, asset_id)
+    if every and every not in EVERY:
+        raise Problem(f"The schedule must be one of {', '.join(EVERY)}")
+    if every and not asset.authorized:
+        raise Problem("Scanning this asset is not authorised", 403)
+    asset.schedule, asset.next_scan_at = every or None, utcnow() + timedelta(days=EVERY[every]) if every else None
+    audit(db, actor, "asset.schedule", f"asset {asset.id}", every=every or "off")
     db.commit()
     return asset
 
@@ -143,8 +159,8 @@ def scan_dict(s: Scan) -> dict:
 
 
 def asset_dict(a: Asset) -> dict:
-    keys = ("id", "name", "kind", "target", "ports", "authorized", "authorized_by", "authorization_note")
-    return {k: getattr(a, k) for k in keys} | {"authorized_at": stamp(a.authorized_at)}
+    keys = ("id", "name", "kind", "target", "ports", "authorized", "authorized_by", "authorization_note", "schedule")
+    return {k: getattr(a, k) for k in keys} | {k: stamp(getattr(a, k)) for k in ("authorized_at", "next_scan_at")}
 
 
 def stamp(t) -> str | None:

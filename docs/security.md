@@ -4,6 +4,7 @@
 
 - Registering an asset requires a statement of who authorised the scan and on what basis. It is stored with the user name
   and time.
+- Automatic scans need the same authorisation. Withdrawing it ends them, and a new authorisation does not bring them back.
 - Authorisation can be withdrawn at any time (`Revoke`, or `unisec revoke`). It is checked when a scan is requested and
   again when it starts.
 - unisec records the statement. It cannot check whether it is true. The person who registers the asset is responsible.
@@ -58,6 +59,8 @@ elsewhere if you need proof against that.
 - Secrets found in code are stored in redacted form. Contents of exposed files are not stored.
 - Git runs programs named in a repository's settings. The history check never loads those settings.
 - Repositories are cloned to a temporary directory and removed after the scan.
+- Messages about new problems go to the chat and mail server you set. They contain the names of assets, the severity and the
+  title of problems, and CVE numbers, but no places, evidence or descriptions. Titles can contain names from your systems.
 - Keys come from the environment. They are never stored in the database and never passed to external scanners.
 - Package names and versions go to OSV, and detected service versions go to NVD. `UNISEC_OFFLINE=1` stops both.
 - The lists of flaws that attackers use are downloaded complete, once a day. Nobody is asked about a single CVE, because that

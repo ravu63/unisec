@@ -84,6 +84,12 @@ services:
       UNISEC_SEMGREP_CONFIG:
       UNISEC_AWS_REGIONS:
       NVD_API_KEY:
+      # Messages about new problems
+      UNISEC_WEBHOOK_URL:
+      UNISEC_SMTP_URL:
+      UNISEC_MAIL_TO:
+      UNISEC_MAIL_FROM:
+      UNISEC_URL:
       # Read-only credentials, see docs/aws-readonly-policy.json
       AWS_ACCESS_KEY_ID:
       AWS_SECRET_ACCESS_KEY:

@@ -10,6 +10,7 @@ terminal ──> unisec (Typer) ───────────────┼
 | File in `backend/unisec` | Job |
 |---|---|
 | `targets.py` | Decides what may be scanned |
+| `jobs.py`, `notify.py` | Queue, automatic scans, messages |
 | `service.py` | Everything a user can do; used by both interfaces; writes the audit log |
 | `engine.py` | Runs the checks of one scan and stores the result |
 | `scanners/` | One module per domain |
@@ -32,6 +33,16 @@ terminal ──> unisec (Typer) ───────────────┼
 4. Findings are stored. A finding seen before keeps its status.
 
 A queued or running scan counts as failed two hours after it was created, so a crashed worker does not block its asset.
+
+## Automatic scans
+
+Every API process looks once a minute for assets that are due and claims each one with a conditional update, so that several
+processes never start the same scan twice. The next time is planned from the last plan, not from the moment of the scan: the
+time of day stays, and after a pause one scan follows, not one for every time missed.
+
+An automatic scan sends a message if it finds a problem that is new or has come back, if it fails when the last one did not,
+and if a check fails that worked before. Any scan sends one if CISA has listed a known, unresolved vulnerability as used in
+attacks. The result is recorded as `message` among the checks of the scan.
 
 ## Findings
 

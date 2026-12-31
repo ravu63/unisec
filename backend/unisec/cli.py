@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 from sqlalchemy import select
 
-from . import advice, ai, auth, engine, reports, review, service, targets
+from . import advice, ai, auth, engine, jobs, notify, reports, review, service, targets
 from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
 from .schema import SEVERITIES, CheckSkipped
 
@@ -71,6 +71,30 @@ def revoke(asset_id: int):
     with session() as db:
         service.set_authorized(db, actor(), asset_id, False)
         typer.echo(f"Asset {asset_id} can no longer be scanned.")
+
+
+@app.command()
+def schedule(asset_id: int, every: Annotated[str, typer.Argument(help="daily, weekly, monthly or off")]):
+    """Scan an asset automatically. The dashboard has to be running, or call run-due regularly."""
+    with session() as db:
+        a = service.set_schedule(db, actor(), asset_id, None if every == "off" else every)
+        typer.echo(f"Next automatic scan: {service.stamp(a.next_scan_at)}" if a.schedule else "No automatic scans.")
+
+
+@app.command("run-due")
+def run_due():
+    """Run the automatic scans that are due. Only needed without the dashboard, for example from cron."""
+    typer.echo(f"{jobs.start_due()} started.")
+
+
+@app.command("notify-test")
+def notify_test():
+    """Send a test message with the current settings."""
+    if not notify.configured():
+        raise service.Problem("Set UNISEC_WEBHOOK_URL or UNISEC_SMTP_URL first")
+    if (result := notify.send("unisec: test message", "Messages about new problems will look like this.")) != "ok":
+        raise service.Problem(result)
+    typer.echo("Sent.")
 
 
 @app.command()

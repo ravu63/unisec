@@ -7,7 +7,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 
-from . import intel
+from . import intel, notify
 from .db import Asset, FindingRow, Scan, ScanFinding, Threat, session, utcnow
 from .scanners import SCANNERS
 from .schema import SEVERITIES, CheckSkipped, Finding
@@ -54,6 +54,7 @@ def _call(check: Callable[[], list[Finding]]) -> list[Finding]:
 
 
 def execute(scan_id: int) -> None:
+    new, attacked = [], set()
     with session() as db:
         scan = db.get(Scan, scan_id)
         if not scan or scan.status != "queued":
@@ -67,8 +68,9 @@ def execute(scan_id: int) -> None:
         db.commit()
         try:
             findings, scan.checks = run_checks(asset.kind, asset.target, asset.ports)
-            _store(db, scan, asset, findings)
-            scan.checks = scan.checks | {"attack-data": _refresh_threats(db)}
+            new = _store(db, scan, asset, findings)
+            state, attacked = _refresh_threats(db)
+            scan.checks = scan.checks | {"attack-data": state}
             scan.status = "completed"
         except Exception as e:
             db.rollback()
@@ -76,11 +78,31 @@ def execute(scan_id: int) -> None:
             scan.status, scan.error = "failed", f"{type(e).__name__}: {e}"[:2000]
         scan.finished_at = utcnow()
         db.commit()
+        if notify.configured():
+            _tell(db, scan, new, attacked)
 
 
-def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> None:
+def _tell(db, scan: Scan, new: list[FindingRow], attacked: set[str]) -> None:
+    """Whoever starts a scan by hand sees the result; automatic scans have to speak up."""
+    broken, failed = [], False
+    if automatic := scan.requested_by == "schedule":
+        before = db.scalar(select(Scan).where(Scan.asset_id == scan.asset_id, Scan.id < scan.id, Scan.finished_at.is_not(None))
+                           .order_by(Scan.id.desc()).limit(1))
+        failed = scan.status == "failed" and not (before and before.status == "failed")  # once, not every day
+        broken = [c for c, r in scan.checks.items() if r.startswith("error") and before and before.checks.get(c) == "ok"]
+    known = db.scalars(select(FindingRow).where(FindingRow.cve.in_(attacked), FindingRow.status.in_(("open", "acknowledged"))))
+    new_ids = {f.id for f in new}
+    news = [f for f in new if f.severity != "info"] if automatic else []
+    message = notify.compose(scan, news, [f for f in known if f.id not in new_ids] if attacked else [], broken, failed)
+    if message:
+        scan.checks = scan.checks | {"message": notify.send(*message)}
+        db.commit()
+
+
+def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> list[FindingRow]:
+    """Returns the findings that are new or came back."""
     known = {r.fingerprint: r for r in db.scalars(select(FindingRow).where(FindingRow.asset_id == asset.id))}
-    seen = set()
+    seen, new = set(), []
     for f in findings:
         data = {k: v.replace("\0", "") if isinstance(v, str) else v
                 for k, v in f.model_dump(exclude={"dedup_key"}).items()}
@@ -91,9 +113,11 @@ def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> None:
             row.last_seen = utcnow()
             if row.status == "fixed":
                 row.status = "open"  # it came back
+                new.append(row)
         else:
             row = FindingRow(asset_id=asset.id, fingerprint=f.fingerprint, **data)
             db.add(row)
+            new.append(row)
         db.flush()
         db.add(ScanFinding(scan_id=scan.id, finding_id=row.id))
         seen.add(f.fingerprint)
@@ -102,26 +126,28 @@ def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> None:
         if fp not in seen and row.status in ("open", "acknowledged") and scan.checks.get(row.source) == "ok":
             row.status = "fixed"
     scan.finding_count = len(findings)
+    return new
 
 
-def _refresh_threats(db) -> str:
-    """Once a day, for every unresolved CVE of every asset: attacks also start on old findings."""
+def _refresh_threats(db) -> tuple[str, set[str]]:
+    """(result, CVEs that attackers have started to use since the last look). Once a day, for every unresolved CVE of every asset: attacks also start on old findings."""
     cves = {c for c in db.scalars(select(FindingRow.cve).where(FindingRow.status.in_(("open", "acknowledged"))).distinct())
             if c and re.fullmatch(r"CVE-\d{4}-\d{4,}", c)}
     if not cves:
-        return "skipped: no finding has a CVE"
+        return "skipped: no finding has a CVE", set()
     if cves <= set(db.scalars(select(Threat.cve).where(Threat.checked_at > utcnow() - timedelta(days=1)))):
-        return "ok"
+        return "ok", set()
     try:
         data = intel.attack_data(cves)
     except CheckSkipped as e:
-        return f"skipped: {e}"
+        return f"skipped: {e}", set()
     except Exception as e:  # the scan itself is fine; the ranking keeps what it knew
         log.exception("no attack data")
-        return f"error: {type(e).__name__}: {e}"[:500]
+        return f"error: {type(e).__name__}: {e}"[:500], set()
+    quiet = set(db.scalars(select(Threat.cve).where(Threat.exploited_since.is_(None))))
     insert = postgresql.insert if db.get_bind().dialect.name == "postgresql" else sqlite.insert
     # sorted, so that two scans finishing together cannot block each other
     add = insert(Threat).values([{"cve": c, "exploited_since": k, "epss": p, "checked_at": utcnow()} for c, (k, p) in sorted(data.items())])
     db.execute(add.on_conflict_do_update(index_elements=["cve"], set_={
         c: add.excluded[c] for c in ("exploited_since", "epss", "checked_at")}))
-    return "ok"
+    return "ok", {c for c, (since, _) in data.items() if since and c in quiet}
