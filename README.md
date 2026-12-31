@@ -156,7 +156,7 @@ jobs:
             tests/*
 ```
 
-New problems appear next to the changed lines and in the summary of the run, and stop the check if they are serious. The Security tab gets the full list. Nothing in the pull request is executed. Allow about four minutes; most of that is building the scanner. More: [docs/github.md](docs/github.md).
+New problems appear next to the changed lines and in the summary of the run, and stop the check if they are serious. The Security tab gets the full list. Nothing in the pull request is executed. Allow two to four minutes; most of that is building the scanner. More: [docs/github.md](docs/github.md).
 
 ## Commands
 

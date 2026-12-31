@@ -119,9 +119,10 @@ def sarif(found: list[Finding]) -> str:
             | ({"security-severity": str(f.cvss or SCORE[f.severity])} if f.severity in SCORE else {})})
         results.append({
             "ruleId": f.rule_id, "level": LEVEL.get(f.severity, "note"), "message": {"text": f"{f.title}. {f.remediation}"[:1000]},
-            "partialFingerprints": {"primaryLocationLineHash": f"{f.fingerprint[:16]}:1"},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": quote(path)}, "region": {
                 "startLine": line, "startColumn": 1, "endLine": line, "endColumn": 1}}}]})
+        if f.rule_id.startswith("history."):  # for lines that exist, the upload action computes its own and warns about ours
+            results[-1]["partialFingerprints"] = {"primaryLocationLineHash": f"{f.fingerprint[:16]}:1"}
     for r in rules.values():
         if not r["helpUri"]:
             del r["helpUri"]
