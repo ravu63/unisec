@@ -47,7 +47,7 @@ Outputs: `new` (number of reported problems) and `sarif` (file with all of them)
 
 ## Limits
 
-- The scanner is built from its Dockerfile at every run, which takes two to three minutes.
+- The scanner is built from its Dockerfile at every run, which takes one to three minutes.
 - Some external scanners obey settings and comments in the code they check, such as `nosemgrep` or a `.gitleaks.toml`. A pull
   request can use them to hide a finding from that scanner, but not from the checks of unisec itself.
 - Only `code` and `cloud` checks run here. Websites, networks and AWS accounts are scanned from the dashboard or `unisec scan`.
