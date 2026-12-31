@@ -1,0 +1,80 @@
+# Scanners
+
+Every scan lists its checks with `ok`, `skipped` or `error`. A clean result covers only the checks marked `ok`.
+
+## Web (`scanners/web.py`)
+
+Target: an `http://` or `https://` URL.
+
+| Check | Looks for |
+|---|---|
+| `headers` | Missing or weak HSTS, CSP and other security headers, unsafe cookies |
+| `transport` | A site that also works without HTTPS |
+| `tls` | Invalid or expiring certificates, old protocol versions |
+| `technology` | Server and framework names and versions |
+| `exposed-files` | `.git`, `.env`, backups, debug pages and similar, confirmed by their content |
+| `cors` | Any origin accepted |
+| `input-handling` | Input returned without encoding, database errors caused by a quote, open redirects |
+| `nuclei` | Known vulnerabilities from the Nuclei templates |
+
+Limits: `input-handling` reads the links and GET forms of the start page only, does not crawl, and skips addresses that
+look as if they change something, such as `delete` or `logout`. Pages behind a login are not tested.
+
+## Network (`scanners/network.py`)
+
+Target: a host name, an address, or a range of up to 16 addresses. Without `--ports`, about 40 common ports.
+
+| Check | Looks for |
+|---|---|
+| `ports` | Open TCP ports and the service behind them |
+| `exposure` | Telnet, FTP and other clear-text protocols; databases and admin services that should be internal |
+| `configuration` | Redis, Memcached, Elasticsearch, Docker and etcd without a login; SSH protocol 1 |
+| `cve` | NVD entries for the detected version, at most 25 per service |
+
+With Nmap installed, it finds the services; otherwise unisec connects and reads the greeting itself, which recognises
+fewer versions.
+
+Limits: TCP only. CVEs are matched by the version a service reports. Linux distributions often fix a flaw without changing
+that version, so confirm these findings against the installed package.
+
+## Code (`scanners/code.py`)
+
+Target: a directory or an `https://` git URL (public repositories; the latest commit only).
+
+| Check | Looks for |
+|---|---|
+| `code-patterns` | Injection, unsafe deserialisation, disabled TLS checks, weak hashes and more, in Python, JavaScript/TypeScript, Java and Go |
+| `secrets` | Keys, tokens, private keys, passwords in assignments and URLs |
+| `dependencies` | Known vulnerabilities in exact versions |
+| `semgrep` | Request data that reaches a command, SQL query, file path or page. Rules: `rules/semgrep.yml` |
+| `gitleaks` | More kinds of secrets |
+
+The built-in dependency check reads `requirements*.txt`, `poetry.lock`, `uv.lock`, `package-lock.json`, `go.mod` and
+`pom.xml`. OSV-Scanner reads more formats. A file that could not be read is reported as "not checked".
+
+Limits: `code-patterns` works line by line, so it misses problems spread over lines and can report safe code. Files over
+1 MB, binary files, and folders such as `node_modules` and `vendor` are skipped by the built-in checks. Git history is
+not searched. For wider coverage, set `UNISEC_SEMGREP_CONFIG=p/default` after reading the licence of those rules.
+
+## Cloud (`scanners/cloud.py`)
+
+Target: a directory or git URL with configuration files, or `aws:<account id>`.
+
+| Check | Looks for |
+|---|---|
+| `terraform` | Public storage, open security groups, public or unencrypted databases, administrator policies, literal credentials |
+| `docker` | Dockerfiles and Compose files: root user, unpinned images, credentials, privileged containers, mounted Docker socket |
+| `kubernetes` | Privileged pods, host access, missing limits, credentials, `cluster-admin` and wildcard roles |
+| `checkov` | Checkov's policies for Terraform, Dockerfiles, Kubernetes and GitHub Actions |
+| `aws-s3` | Buckets that are public or could become public |
+| `aws-iam` | Root user without MFA or with keys, users without MFA, old keys, administrator rights |
+| `aws-network` | Security groups open to the internet |
+| `aws-rds` | Public or unencrypted databases |
+| `aws-cloudtrail` | No audit trail |
+
+AWS credentials come from the usual AWS environment variables or profile. Use the
+[read-only policy](aws-readonly-policy.json). Security groups and databases are read in the regions in
+`UNISEC_AWS_REGIONS`, or in the default region only.
+
+Limits: Terraform variables and modules are not evaluated, and Helm templates are not rendered. The free edition of Checkov
+gives no severity, so its findings are shown as `medium`. Only AWS is supported as a live cloud account.

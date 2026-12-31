@@ -1,0 +1,12 @@
+from celery import Celery
+
+from . import config, engine
+
+celery = Celery("unisec", broker=config.broker_url() or "memory://")
+celery.conf.update(task_ignore_result=True, task_time_limit=5400, worker_prefetch_multiplier=1,
+                   task_serializer="json", accept_content=["json"], broker_connection_retry_on_startup=True)
+
+
+@celery.task(name="unisec.scan")
+def scan(scan_id: int) -> None:
+    engine.execute(scan_id)

@@ -1,0 +1,297 @@
+"""Source code checks: insecure patterns, secrets and vulnerable dependencies. Nothing in the code is executed."""
+import contextlib
+import hashlib
+import json
+import math
+import re
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+
+from defusedxml import ElementTree
+from packaging.requirements import InvalidRequirement, Requirement
+
+from .. import config, intel, tools
+from ..schema import CheckSkipped, Finding
+
+LANG = {".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
+        ".ts": "javascript", ".tsx": "javascript", ".java": "java", ".go": "go"}
+
+# id, language, pattern, title, CWE, severity, fix
+PATTERNS = [
+    ("py.eval", "python", r"(?<![\w.])(?:eval|exec)\((?!\s*['\"][^'\"]*['\"]\s*\))", "Dynamic code execution", "CWE-95", "high",
+     "Use ast.literal_eval or an explicit parser."),
+    ("py.shell", "python", r"shell\s*=\s*True|\bos\.(?:system|popen)\(", "Command run through a shell", "CWE-78", "high",
+     "Pass a list of arguments to subprocess.run without shell=True."),
+    ("py.pickle", "python", r"\b(?:c?[pP]ickle|marshal|dill)\.loads?\(", "Unsafe deserialisation", "CWE-502", "high",
+     "Use JSON or another format that cannot carry code."),
+    ("py.yaml", "python", r"\byaml\.(?:unsafe_load|full_load|load)\((?!.*Safe)", "Unsafe YAML loading", "CWE-502", "high",
+     "Use yaml.safe_load."),
+    ("py.sql", "python", r"\.execute(?:many)?\(\s*(?:f['\"]|['\"][^'\"]*['\"]\s*(?:%(?!s)|\+|\.format\())",
+     "SQL built from strings", "CWE-89", "high", "Pass values as query parameters."),
+    ("py.tls", "python", r"verify\s*=\s*False|_create_unverified_context", "TLS verification disabled", "CWE-295", "high",
+     "Remove the option, or trust a specific CA certificate."),
+    ("py.debug", "python", r"\.run\(.*debug\s*=\s*True", "Debug server enabled", "CWE-489", "medium",
+     "Turn debug mode off outside development."),
+    ("py.hash", "python", r"hashlib\.(?:md5|sha1)\((?!.*usedforsecurity\s*=\s*False)", "Weak hash function", "CWE-328", "low",
+     "Use SHA-256, or a password hash such as scrypt for passwords."),
+    ("py.tmp", "python", r"tempfile\.mktemp\(", "Unsafe temporary file", "CWE-377", "medium", "Use NamedTemporaryFile."),
+    ("js.eval", "javascript", r"(?<![\w.])eval\(|new Function\(", "Dynamic code execution", "CWE-95", "high",
+     "Use JSON.parse or explicit logic."),
+    ("js.exec", "javascript", r"\bexec(?:Sync)?\(\s*(?:`[^`]*\$\{|['\"][^'\"]*['\"]\s*\+)", "Command built from strings",
+     "CWE-78", "high", "Use execFile with an argument list."),
+    ("js.html", "javascript", r"\.(?:inner|outer)HTML\s*\+?=(?!=)|dangerouslySetInnerHTML|document\.write\(",
+     "Raw HTML inserted into the page", "CWE-79", "medium", "Use textContent, or sanitise the HTML first."),
+    ("js.sql", "javascript", r"\.query\(\s*(?:`[^`]*\$\{|['\"][^'\"]*['\"]\s*\+)", "SQL built from strings", "CWE-89", "high",
+     "Pass values as query parameters."),
+    ("js.tls", "javascript", r"rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED", "TLS verification disabled",
+     "CWE-295", "high", "Remove the option, or trust a specific CA certificate."),
+    ("js.hash", "javascript", r"createHash\(\s*['\"](?:md5|sha1)['\"]", "Weak hash function", "CWE-328", "low", "Use SHA-256."),
+    ("java.sql", "java", r"\.(?:executeQuery|executeUpdate|execute|prepareStatement|createQuery)\(\s*\"[^\"]*\"\s*\+",
+     "SQL built from strings", "CWE-89", "high", "Use PreparedStatement parameters."),
+    ("java.exec", "java", r"Runtime\.getRuntime\(\)\.exec\(", "Operating system command", "CWE-78", "medium",
+     "Use ProcessBuilder with a fixed command and separate arguments."),
+    ("java.deserialize", "java", r"new ObjectInputStream\(|\.readObject\(\)", "Unsafe deserialisation", "CWE-502", "high",
+     "Use JSON, or set an ObjectInputFilter."),
+    ("java.hash", "java", r"MessageDigest\.getInstance\(\s*\"(?:MD5|SHA-?1)\"", "Weak hash function", "CWE-328", "low",
+     "Use SHA-256."),
+    ("java.cipher", "java", r"Cipher\.getInstance\(\s*\"(?:DES|RC4|[^\"]*/ECB/|AES\")", "Weak encryption", "CWE-327", "high",
+     "Use AES/GCM/NoPadding."),
+    ("java.tls", "java", r"NoopHostnameVerifier|ALLOW_ALL_HOSTNAME_VERIFIER", "TLS verification disabled", "CWE-295", "high",
+     "Use the default host name verifier."),
+    ("go.exec", "go", r"exec\.Command\(\s*\"(?:sh|bash|cmd)\"", "Command run through a shell", "CWE-78", "high",
+     "Call the program directly with separate arguments."),
+    ("go.sql", "go", r"\.(?:Query|QueryRow|Exec)(?:Context)?\([^)]*(?:fmt\.Sprintf\(|\"\s*\+)", "SQL built from strings",
+     "CWE-89", "high", "Use query placeholders."),
+    ("go.tls", "go", r"InsecureSkipVerify\s*:\s*true", "TLS verification disabled", "CWE-295", "high", "Remove the option."),
+    ("go.hash", "go", r"\b(?:md5|sha1)\.(?:New|Sum)\(", "Weak hash function", "CWE-328", "low", "Use crypto/sha256."),
+    ("go.html", "go", r"template\.HTML\(", "HTML escaping bypassed", "CWE-79", "medium", "Let html/template escape the value."),
+]
+PATTERNS = [(i, lang, re.compile(rx), *rest) for i, lang, rx, *rest in PATTERNS]
+COMMENT = re.compile(r"\s*(?:#|//|\*|/\*)")
+
+SECRETS = [(n, re.compile(rx)) for n, rx in (
+    ("AWS access key", r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
+    ("Private key", r"(-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)"),
+    ("GitHub token", r"\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})"),
+    ("GitLab token", r"\b(glpat-[A-Za-z0-9_-]{20,})"),
+    ("Slack token", r"\b(xox[abprs]-[A-Za-z0-9-]{10,})"),
+    ("Stripe key", r"\b([rs]k_live_[A-Za-z0-9]{16,})"),
+    ("Google API key", r"\b(AIza[0-9A-Za-z_-]{35})"),
+    ("AI provider key", r"\b(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,})"),
+    ("Password in URL", r"\b[a-z][a-z0-9+.-]*://[^\s:/@'\"]+:([^\s@/'\"${}<>]{4,})@"),
+)]
+ASSIGNED = re.compile(r"(?i)(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|credential)\w*['\"]?\s*[:=]\s*"
+                      r"(?:['\"]([^'\"\s]{8,})['\"]|([^\s'\"#;,(){}\[\]]{12,})\s*$)")
+PLACEHOLDER = re.compile(r"(?i)example|change.?me|placeholder|your[_-]|xxx|dummy|<.*>|\$\{|\{\{|process\.env|os\.environ|getenv")
+
+
+def _entropy(s: str) -> float:
+    return -sum(p * math.log2(p) for p in (s.count(c) / len(s) for c in set(s)))
+
+
+def secrets_in(line: str) -> list[tuple[str, str]]:
+    hits = [(name, m[1]) for name, rx in SECRETS for m in rx.finditer(line)]
+    if not hits:
+        for m in ASSIGNED.finditer(line):
+            value = m[1] or m[2]
+            # unquoted values (.env, YAML) need more proof, or ordinary code would match
+            if not PLACEHOLDER.search(value) and _entropy(value) >= (3.0 if m[1] else 3.5) and (m[1] or re.search(r"\d", value)):
+                hits.append(("Hard-coded credential", value))
+    return hits
+
+
+def redact(line: str) -> str:
+    for _, value in secrets_in(line):
+        line = line.replace(value, "[redacted]")
+    return line.strip()[:200]
+
+
+def line_key(lines: list[str], n: int) -> str:
+    """Identify a line by its text, so that findings keep their history when code above them moves."""
+    text = lines[n - 1].strip() if 0 < n <= len(lines) else ""
+    nth = sum(1 for x in lines[:n - 1] if x.strip() == text)
+    return f"{hashlib.sha256(text.encode()).hexdigest()[:20]}#{nth}"
+
+
+@contextlib.contextmanager
+def checks(target: str, _ports: str | None = None):
+    with tools.checkout(target) as root:
+        yield {
+            "code-patterns": lambda: patterns(root),
+            "secrets": lambda: secrets(root),
+            "dependencies": lambda: dependencies(root),
+            "semgrep": lambda: semgrep(root),
+            "gitleaks": lambda: gitleaks(root),
+        }
+
+
+def patterns(root: Path) -> Iterator[Finding]:
+    for path, text in tools.files(root):
+        lang = LANG.get(Path(path).suffix.lower())
+        lines = text.splitlines()
+        for n, line in enumerate(lines, 1) if lang else ():
+            if len(line) > 2000 or COMMENT.match(line):  # minified or commented out
+                continue
+            for rid, rule_lang, rx, title, cwe, sev, fix in PATTERNS:
+                if rule_lang == lang and rx.search(line):
+                    yield code_finding(f"code.{rid}", title, sev, cwe, f"{title} found in {lang} code.", fix, path, lines, n)
+
+
+def code_finding(rule, title, sev, cwe, desc, fix, path, lines, n) -> Finding:
+    return Finding(rule_id=rule, title=title, severity=sev, cwe=cwe, description=desc, remediation=fix,
+                   location=f"{path}:{n}", evidence=redact(lines[n - 1]) if 0 < n <= len(lines) else "",
+                   dedup_key=f"code|{cwe or rule}|{path}|{line_key(lines, n)}")
+
+
+def secret_finding(name: str, path: str, n: int, evidence: str) -> Finding:
+    return Finding(rule_id="secret", title=f"{name} in source code", severity="high", cwe="CWE-798",
+                   location=f"{path}:{n}", evidence=evidence, dedup_key=f"secret|{path}|{n}",
+                   description="Anyone who can read the repository, including its history, can use this credential.",
+                   remediation="Revoke the credential, then load the new one from the environment or a secret manager.")
+
+
+def secrets(root: Path) -> Iterator[Finding]:
+    for path, text in tools.files(root):
+        if Path(path).name in LOCKFILES:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            if len(line) <= 2000:
+                for name, _ in secrets_in(line)[:1]:
+                    yield secret_finding(name, path, n, redact(line))
+
+
+# --- dependencies ---------------------------------------------------------------------------------------------
+
+def _requirements(text):
+    for line in text.splitlines():
+        with contextlib.suppress(InvalidRequirement):
+            req = Requirement(line.split("#")[0].split(" --")[0].rstrip("\\ ").strip())
+            pins = [s.version for s in req.specifier if s.operator in ("==", "===") and "*" not in s.version]
+            if pins:
+                yield "PyPI", req.name, pins[0]
+
+
+def _toml_lock(text):
+    for p in tomllib.loads(text).get("package", []):
+        if p.get("version") and not {"virtual", "editable", "directory", "path"} & set(p.get("source", {})):
+            yield "PyPI", p["name"], p["version"]
+
+
+def _npm_lock(text):
+    data = json.loads(text)
+    for path, p in data.get("packages", {}).items():
+        if "node_modules/" in path and p.get("version") and not p.get("link"):
+            yield "npm", p.get("name") or path.rsplit("node_modules/", 1)[1], p["version"]
+    if "packages" not in data:
+        stack = [data.get("dependencies", {})]
+        while stack:
+            for name, p in stack.pop().items():
+                yield "npm", name, p.get("version", "")
+                stack.append(p.get("dependencies", {}))
+
+
+def _go_mod(text):
+    for m in re.finditer(r"(?m)^\s*(?:require\s+)?([\w.-]+\.[\w-]+/\S+|[\w-]+\.[a-z]+/\S+)\s+v(\d\S*)", text):
+        if "=>" not in m[0]:
+            yield "Go", m[1], m[2]
+
+
+def _pom(text):
+    root = ElementTree.fromstring(text)
+    ns = re.match(r"\{.*\}", root.tag)
+    ns = ns[0] if ns else ""
+    props = {p.tag.removeprefix(ns): p.text or "" for p in root.iterfind(f"{ns}properties/*")}
+    for d in root.iter(f"{ns}dependency"):
+        g, a, v = (re.sub(r"\$\{(.+?)\}", lambda m: props.get(m[1], m[0]), d.findtext(ns + t) or "").strip()
+                   for t in ("groupId", "artifactId", "version"))
+        if v and "$" not in v + g + a:
+            yield "Maven", f"{g}:{a}", v
+
+
+LOCKFILES = {"package-lock.json": _npm_lock, "npm-shrinkwrap.json": _npm_lock, "poetry.lock": _toml_lock,
+             "uv.lock": _toml_lock, "go.mod": _go_mod, "pom.xml": _pom}
+OTHER_LOCKS = {"yarn.lock", "pnpm-lock.yaml", "Pipfile.lock", "build.gradle", "build.gradle.kts", "bun.lock"}
+
+
+def packages(root: Path) -> tuple[list[tuple[str, str, str, str]], list[str]]:
+    """Exact versions found, and files that could not be read."""
+    found, unread = set(), []
+    for path, text in tools.files(root):
+        name = Path(path).name
+        parse = LOCKFILES.get(name) or (_requirements if re.fullmatch(r"requirements.*\.txt", name) else None)
+        if name in OTHER_LOCKS:
+            unread.append(path)
+        elif parse:
+            try:
+                found |= {(*p, path) for p in parse(text) if p[2]}
+            except (ValueError, ElementTree.ParseError, AttributeError, KeyError, TypeError):
+                unread.append(path)
+    return sorted(found), unread
+
+
+def dependencies(root: Path) -> list[Finding]:
+    if tools.available("osv-scanner") and not config.offline():
+        return parse_osv_scanner(tools.run_json("osv-scanner", "scan", "source", "-r", "--format", "json", str(root),
+                                                nothing=128), root)
+    found, unread = packages(root)
+    if not found and not unread:
+        raise CheckSkipped("no dependency files with exact versions")
+    notes = [Finding(rule_id="dependency.unread", title=f"Dependency file not checked: {p}", severity="info", location=p,
+                     description="This file format needs osv-scanner, or the file is damaged.",
+                     remediation="Install osv-scanner and scan again.") for p in unread]
+    return notes + (intel.osv_lookup(found) if found else [])
+
+
+def parse_osv_scanner(data: dict | None, root: Path) -> list[Finding]:
+    return [intel.osv_finding(v, p["package"]["name"], p["package"]["version"], _relative(r["source"]["path"], root))
+            for r in (data or {}).get("results", []) for p in r["packages"] for v in p.get("vulnerabilities", [])]
+
+
+def _relative(path: str, root: Path) -> str:
+    with contextlib.suppress(ValueError):
+        return Path(path).relative_to(root).as_posix()
+    return Path(path).as_posix()
+
+
+# --- external tools -------------------------------------------------------------------------------------------
+
+def semgrep(root: Path) -> list[Finding]:
+    # The bundled rules are this project's own. Registry packs (p/default) have a separate licence, so they are opt-in.
+    rules = config.ENV("UNISEC_SEMGREP_CONFIG") or str(Path(__file__).parent.parent / "rules" / "semgrep.yml")
+    if not rules.endswith((".yml", ".yaml")) and config.offline():
+        raise CheckSkipped("UNISEC_OFFLINE is set and the configured rules need a download")
+    data = tools.run_json("semgrep", "scan", "--config", rules, "--json", "--quiet", "--metrics", "off",
+                          "--disable-version-check", "--timeout", "20", str(root))
+    return parse_semgrep(data or {}, root)
+
+
+def parse_semgrep(data: dict, root: Path) -> list[Finding]:
+    out, cache = [], {}
+    for r in data.get("results", []):
+        path, n, extra = _relative(r["path"], root), r["start"]["line"], r["extra"]
+        if path not in cache:
+            with contextlib.suppress(OSError):
+                cache[path] = (root / path).read_text("utf-8", "replace").splitlines()
+        meta = extra.get("metadata", {})
+        cwe = meta.get("cwe")
+        cwe = re.match(r"CWE-\d+", (cwe[0] if isinstance(cwe, list) and cwe else cwe) or "")
+        rule = r["check_id"].rsplit(".", 1)[-1]
+        out.append(code_finding(
+            f"semgrep.{rule}", meta.get("title") or rule.replace("-", " ").capitalize(),
+            {"ERROR": "high", "CRITICAL": "critical", "HIGH": "high", "WARNING": "medium", "MEDIUM": "medium"}
+            .get(extra["severity"], "low"), cwe[0] if cwe else None, extra["message"].strip(),
+            meta.get("fix") or "See the description.", path, cache.get(path, []), n))
+    return out
+
+
+def gitleaks(root: Path) -> list[Finding]:
+    data = tools.run_json("gitleaks", "dir", str(root), "--report-format", "json", "--report-path", "-", "--redact",
+                          "--no-banner", "--log-level", "error", "--exit-code", "0", ok=(0,))
+    return parse_gitleaks(data, root)
+
+
+def parse_gitleaks(data: list | None, root: Path) -> list[Finding]:
+    return [secret_finding(d["Description"].split(",")[0][:100] if len(d["Description"]) < 100 else d["RuleID"],
+                           _relative(d["File"], root), d["StartLine"], f"gitleaks rule: {d['RuleID']}")
+            for d in data or []]

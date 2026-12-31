@@ -1,0 +1,110 @@
+"""Vulnerability intelligence: public CVE data from OSV and NVD.
+
+Only package names/versions and service names/versions leave the machine. UNISEC_OFFLINE=1 stops that too.
+"""
+import time
+
+import httpx
+from cvss import CVSS2, CVSS3, CVSS4
+from cvss.exceptions import CVSSError
+
+from . import config
+from .schema import CheckSkipped, Finding, severity_from_cvss
+
+OSV = "https://api.osv.dev/v1"
+NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+MAX_CVES_PER_SERVICE = 25
+WORDS = {"CRITICAL": 9.0, "HIGH": 7.0, "MODERATE": 4.0, "MEDIUM": 4.0, "LOW": 1.0}
+
+
+def _client() -> httpx.Client:
+    if config.offline():
+        raise CheckSkipped("UNISEC_OFFLINE is set")
+    return httpx.Client(timeout=30, headers={"User-Agent": "unisec"}, transport=httpx.HTTPTransport(retries=2))
+
+
+def cvss_score(vector: str) -> float | None:
+    try:
+        cls = CVSS4 if vector.startswith("CVSS:4") else CVSS3 if vector.startswith("CVSS:3") else CVSS2
+        return float(cls(vector).scores()[0])
+    except (CVSSError, IndexError, ValueError):
+        return None
+
+
+def osv_finding(v: dict, name: str, version: str, where: str) -> Finding:
+    """One OSV record -> finding. Shared by the API lookup and the osv-scanner adapter."""
+    scores = [s for s in (cvss_score(x.get("score", "")) for x in v.get("severity", [])) if s is not None]
+    score, extra = max(scores, default=None), v.get("database_specific") or {}
+    word = str(extra.get("severity", "")).upper()
+    ids = [v["id"], *v.get("aliases", [])]
+    cve = next((i for i in ids if i.startswith("CVE-")), None)
+    fixed = sorted({e["fixed"] for a in v.get("affected", []) if a.get("package", {}).get("name", "").lower() == name.lower()
+                    for r in a.get("ranges", []) if r.get("type") != "GIT" for e in r.get("events", []) if "fixed" in e})
+    return Finding(
+        rule_id=f"dependency.{v['id']}", title=f"{name} {version}: {v.get('summary') or cve or v['id']}",
+        severity=severity_from_cvss(score if score is not None else WORDS.get(word)),
+        description=(v.get("details") or v.get("summary") or "Known vulnerability.")[:2000],
+        remediation=f"Upgrade {name}. Fixed in: {', '.join(fixed)}." if fixed else f"No fixed version is listed. "
+                    f"Check the advisory and consider replacing {name}.",
+        location=where, evidence=f"{name}=={version}", cve=cve, cvss=score,
+        cwe=next(iter(extra.get("cwe_ids") or []), None), references=[f"https://osv.dev/vulnerability/{v['id']}"],
+        dedup_key=f"dep|{where}|{name.lower()}|{version}|{cve or v['id']}")
+
+
+def osv_lookup(packages: list[tuple[str, str, str, str]]) -> list[Finding]:
+    """packages: (ecosystem, name, version, file)"""
+    out, cache = [], {}
+    with _client() as c:
+        for i in range(0, len(packages), 500):
+            batch = packages[i:i + 500]
+            r = c.post(f"{OSV}/querybatch", json={"queries": [
+                {"package": {"ecosystem": e, "name": n}, "version": v} for e, n, v, _ in batch]})
+            r.raise_for_status()
+            for (_, name, version, where), res in zip(batch, r.json()["results"], strict=True):
+                for vid in (v["id"] for v in res.get("vulns", [])):
+                    if vid not in cache:
+                        d = c.get(f"{OSV}/vulns/{vid}")
+                        d.raise_for_status()
+                        cache[vid] = d.json()
+                    if not cache[vid].get("withdrawn"):
+                        out.append(osv_finding(cache[vid], name, version, where))
+    return out
+
+
+def nvd_lookup(services: list[tuple[str, str]]) -> list[Finding]:
+    """services: (location, CPE 2.3 name including a version)"""
+    out: list[Finding] = []
+    by_cpe: dict[str, list[str]] = {}
+    for where, cpe in services:
+        by_cpe.setdefault(cpe, []).append(where)
+    key = config.ENV("NVD_API_KEY")
+    with _client() as c:
+        for i, (cpe, places) in enumerate(by_cpe.items()):
+            if i:
+                time.sleep(0.7 if key else 6.5)  # NVD allows 5 requests per 30 s without a key
+            r = c.get(f"{NVD}?cpeName={cpe}&isVulnerable", headers={"apiKey": key} if key else {})
+            if r.status_code == 404:
+                continue  # NVD does not know this product version
+            r.raise_for_status()
+            hits = sorted((nvd_finding(v["cve"], cpe) for v in r.json()["vulnerabilities"]),
+                          key=lambda f: -(f.cvss or 0))[:MAX_CVES_PER_SERVICE]
+            for where in places:
+                out += [f.model_copy(update={"location": where, "dedup_key": f"cve|{where}|{f.cve}"}) for f in hits]
+    return out
+
+
+def nvd_finding(cve: dict, cpe: str) -> Finding:
+    m = cve.get("metrics", {})
+    metric = next((m[k][0] for k in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2") if m.get(k)), None)
+    score = metric["cvssData"]["baseScore"] if metric else None
+    _, _, _, vendor, product, version, *_ = cpe.split(":")
+    return Finding(
+        rule_id=f"cve.{cve['id']}", title=f"{product} {version} may be affected by {cve['id']}",
+        severity=severity_from_cvss(score), cve=cve["id"], cvss=score, location="", evidence=f"Detected {vendor} {product} {version}",
+        cwe=next((d["value"] for w in cve.get("weaknesses", []) for d in w["description"]
+                  if d["value"].startswith("CWE-")), None),
+        description=next((d["value"] for d in cve["descriptions"] if d["lang"] == "en"), "")
+        + "\n\nMatched on the version the service reports. Linux distributions often fix a CVE without changing "
+          "that version, so confirm the installed package first.",
+        remediation=f"Update {product} to a version without this CVE, or confirm that your vendor's fix is installed.",
+        references=[f"https://nvd.nist.gov/vuln/detail/{cve['id']}"])

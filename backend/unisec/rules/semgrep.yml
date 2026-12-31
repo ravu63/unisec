@@ -1,0 +1,66 @@
+# Rules written for this project. They follow data flow, which the built-in line patterns cannot do.
+rules:
+  - id: python-request-to-command
+    languages: [python]
+    severity: ERROR
+    message: Data from an HTTP request reaches an operating system command.
+    metadata: {title: Command injection, cwe: CWE-78, fix: Use a fixed command with an argument list and validate the value.}
+    mode: taint
+    pattern-sources:
+      - patterns: [{pattern-either: [{pattern: 'flask.request.$X'}, {pattern: 'request.args'}, {pattern: 'request.form'}, {pattern: 'request.GET'}, {pattern: 'request.POST'}, {pattern: 'request.query_params'}]}]
+    pattern-sinks:
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: subprocess.$F(..., shell=True, ...)
+  - id: python-request-to-sql
+    languages: [python]
+    severity: ERROR
+    message: Data from an HTTP request becomes part of an SQL statement.
+    metadata: {title: SQL injection, cwe: CWE-89, fix: Pass the value as a query parameter.}
+    mode: taint
+    pattern-sources:
+      - patterns: [{pattern-either: [{pattern: 'flask.request.$X'}, {pattern: 'request.args'}, {pattern: 'request.form'}, {pattern: 'request.GET'}, {pattern: 'request.POST'}, {pattern: 'request.query_params'}]}]
+    pattern-sinks:
+      - patterns: [{pattern: '$DB.execute($SQL, ...)'}, {focus-metavariable: '$SQL'}]
+  - id: python-request-to-path
+    languages: [python]
+    severity: ERROR
+    message: Data from an HTTP request chooses which file is opened.
+    metadata: {title: Path traversal, cwe: CWE-22, fix: Resolve the path and check that it stays inside the intended directory.}
+    mode: taint
+    pattern-sources:
+      - patterns: [{pattern-either: [{pattern: 'flask.request.$X'}, {pattern: 'request.args'}, {pattern: 'request.GET'}, {pattern: 'request.query_params'}]}]
+    pattern-sinks:
+      - patterns: [{pattern: 'open($P, ...)'}, {focus-metavariable: '$P'}]
+  - id: js-request-to-command
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Data from an HTTP request reaches an operating system command.
+    metadata: {title: Command injection, cwe: CWE-78, fix: Use execFile with a fixed command and validate the value.}
+    mode: taint
+    pattern-sources: [{pattern: 'req.query'}, {pattern: 'req.body'}, {pattern: 'req.params'}]
+    pattern-sinks: [{pattern: 'exec(...)'}, {pattern: 'execSync(...)'}, {pattern: '$CP.exec(...)'}, {pattern: '$CP.execSync(...)'}]
+  - id: js-request-to-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: Data from an HTTP request is sent back as HTML without encoding.
+    metadata: {title: Reflected cross-site scripting, cwe: CWE-79, fix: Encode the value or render it with a template engine.}
+    mode: taint
+    pattern-sources: [{pattern: 'req.query'}, {pattern: 'req.body'}, {pattern: 'req.params'}]
+    pattern-sinks: [{pattern: 'res.send(...)'}, {pattern: 'res.write(...)'}]
+  - id: java-request-to-sql
+    languages: [java]
+    severity: ERROR
+    message: Data from an HTTP request becomes part of an SQL statement.
+    metadata: {title: SQL injection, cwe: CWE-89, fix: Use PreparedStatement parameters.}
+    mode: taint
+    pattern-sources: [{pattern: '(HttpServletRequest $R).getParameter(...)'}]
+    pattern-sinks: [{pattern: '$S.executeQuery(...)'}, {pattern: '$S.executeUpdate(...)'}, {pattern: '$C.prepareStatement(...)'}]
+  - id: go-request-to-command
+    languages: [go]
+    severity: ERROR
+    message: Data from an HTTP request reaches an operating system command.
+    metadata: {title: Command injection, cwe: CWE-78, fix: Use a fixed command and validate the value.}
+    mode: taint
+    pattern-sources: [{pattern: '$R.URL.Query()'}, {pattern: '$R.FormValue(...)'}]
+    pattern-sinks: [{pattern: 'exec.Command(...)'}]

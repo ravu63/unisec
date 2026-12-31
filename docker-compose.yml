@@ -1,0 +1,118 @@
+# Only the dashboard is published, and only on this machine. Put an HTTPS reverse proxy in front for remote use.
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 512
+
+x-backend: &backend
+  <<: *hardened
+  image: unisec-backend
+  build: ./backend
+
+x-db: &db
+  # The password becomes part of a URL: use letters and digits only
+  DATABASE_URL: postgresql+psycopg://unisec:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/unisec
+  CELERY_BROKER_URL: redis://redis:6379/0
+  UNISEC_ALLOW_PRIVATE: ${UNISEC_ALLOW_PRIVATE:-0}
+  UNISEC_SCAN_ROOT:
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: unisec
+      POSTGRES_DB: unisec
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes: ["db:/var/lib/postgresql"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID] # its start script prepares the volume, then drops to "postgres"
+    security_opt: ["no-new-privileges:true"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U unisec -d unisec"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    <<: *hardened
+    image: redis:8-alpine
+    user: redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Creates the tables once, so that the API and the worker never race to do it
+  init-db:
+    <<: *backend
+    restart: "no"
+    command: ["unisec", "init-db"]
+    healthcheck: { disable: true }
+    environment: *db
+    tmpfs: ["/tmp"]
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    environment:
+      <<: *db
+      UNISEC_COOKIE_SECURE: ${UNISEC_COOKIE_SECURE:-1}
+      OPENAI_API_KEY:
+      OPENAI_MODEL:
+      OPENAI_BASE_URL:
+    tmpfs: ["/tmp"]
+    networks: [data, front]
+    depends_on:
+      init-db: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "unisec.worker", "worker", "--loglevel", "info", "--concurrency", "2"]
+    environment:
+      <<: *db
+      UNISEC_OFFLINE: ${UNISEC_OFFLINE:-0}
+      UNISEC_SEMGREP_CONFIG:
+      UNISEC_AWS_REGIONS:
+      NVD_API_KEY:
+      # Read-only credentials, see docs/aws-readonly-policy.json
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+    tmpfs: ["/tmp:size=2g"] # git clones and scanner caches
+    networks: [data, scan]
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A unisec.worker inspect ping -d celery@$$(hostname)"]
+      interval: 60s
+      timeout: 20s
+      start_period: 30s
+    depends_on:
+      init-db: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  web:
+    <<: *hardened
+    image: unisec-web
+    build: ./frontend
+    ports: ["127.0.0.1:3000:3000"]
+    tmpfs: ["/tmp"]
+    networks: [front]
+    depends_on:
+      api: { condition: service_healthy }
+
+networks:
+  data: { internal: true } # no route to the internet
+  front:
+  scan:
+
+volumes:
+  db:

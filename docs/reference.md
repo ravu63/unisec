@@ -1,0 +1,65 @@
+# Reference
+
+## Settings
+
+All settings are environment variables. With Docker, put them in `.env`.
+
+| Name | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | `sqlite:///unisec.db` | PostgreSQL: `postgresql+psycopg://user:password@host/database` |
+| `CELERY_BROKER_URL` | not set | Redis URL. Not set: the API process runs the scans itself |
+| `UNISEC_ALLOW_PRIVATE` | `0` | `1` allows loopback and private addresses |
+| `UNISEC_SCAN_ROOT` | not set | The only directory whose content may be scanned by path |
+| `UNISEC_OFFLINE` | `0` | `1` sends nothing to OSV and NVD |
+| `UNISEC_SEMGREP_CONFIG` | bundled rules | A rule file or registry pack |
+| `UNISEC_AWS_REGIONS` | default region | Comma-separated list |
+| `UNISEC_COOKIE_SECURE` | `1` | `0` sends the session cookie over plain HTTP. For local tests only |
+| `NVD_API_KEY` | not set | Raises the NVD request limit |
+| `OPENAI_API_KEY`, `OPENAI_MODEL` | not set | Both turn the AI assistant on |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Any service with the same chat API |
+| `UNISEC_NEW_PASSWORD` | not set | Password for `user-add` without a prompt |
+| `API_URL` | `http://127.0.0.1:8000` | Where the dashboard finds the API. Read when the dashboard is **built** |
+
+To scan directories on the server from the dashboard under Docker, mount them read-only into both `api` and `worker` and
+set `UNISEC_SCAN_ROOT` to the mount point.
+
+The worker is started with `celery -A unisec.worker worker`. On Windows, add `--pool solo`.
+
+## Command line
+
+`unisec COMMAND --help` shows all options.
+
+| Command | Does |
+|---|---|
+| `asset-add KIND TARGET --authorization TEXT` | Register an asset. `--name`, `--ports` |
+| `assets` | List assets |
+| `revoke ASSET` | Withdraw the authorisation |
+| `scan ASSET` | Scan now. `--fail-on SEVERITY` |
+| `scans` | Scan history |
+| `findings` | Search: `--asset-id`, `--scan-id`, `--kind`, `--severity`, `--status`, `--q`, `--limit` |
+| `status FINDING STATUS` | Change a status. `--note` |
+| `report FILE` | Export to `.pdf`, `.json` or `.csv` |
+| `explain FINDING` | AI explanation |
+| `user-add NAME` | Create a dashboard user. `--role viewer\|analyst\|admin` |
+| `init-db` | Create the tables |
+
+`scan`, `assets`, `scans` and `findings` accept `--json`. Exit codes: 0 success, 1 error or failed scan, 2 wrong usage or
+`--fail-on` reached.
+
+## API
+
+The API process shows an interactive description at `/docs`. The dashboard does not pass that page on.
+
+| Request | Role |
+|---|---|
+| `GET /api/health`, `POST /api/login`, `POST /api/logout` | none |
+| `GET /api/me`, `/api/summary`, `/api/assets`, `/api/scans`, `/api/scans/{id}`, `/api/findings` | viewer |
+| `GET /api/report?fmt=pdf\|json\|csv` | viewer |
+| `POST /api/assets`, `PATCH /api/assets/{id}` | analyst |
+| `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |
+| `PATCH /api/findings/{id}` | analyst |
+| `POST /api/findings/{id}/explain`, `POST /api/ai/summary` | analyst |
+| `GET /api/audit`, `GET`, `POST /api/users`, `DELETE /api/users/{name}` | admin |
+
+`/api/findings` and `/api/report` accept `asset_id`, `scan_id`, `kind`, `severity`, `status` and `q`. `severity` and
+`status` may be repeated. Errors have the form `{"detail": "message"}`.

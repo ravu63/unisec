@@ -1,0 +1,247 @@
+from contextlib import asynccontextmanager
+from typing import Annotated, Literal
+
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from . import ai, auth, config, engine, reports, service
+from .db import Asset, Audit, FindingRow, Scan, User, init_db, session
+from .schema import Kind, Severity, Status
+from .service import Problem
+
+COOKIE = "unisec_session"
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    init_db()
+    yield
+
+
+app = FastAPI(title="unisec", version="0.1.0", lifespan=lifespan)
+
+
+@app.exception_handler(Problem)
+def problem(_r: Request, e: Problem):
+    return JSONResponse({"detail": str(e)}, e.code)
+
+
+def database():
+    with session() as s:
+        yield s
+
+
+Db = Annotated[Session, Depends(database)]
+
+
+def current(db: Db, unisec_session: Annotated[str | None, Cookie()] = None) -> User:
+    user = auth.user_for(db, unisec_session)
+    if not user:
+        raise Problem("Please log in", 401)
+    return user
+
+
+def needs(role: str):
+    def check(user: Annotated[User, Depends(current)]) -> User:
+        if auth.ROLES.index(user.role) < auth.ROLES.index(role):
+            raise Problem(f"This needs the {role} role", 403)
+        return user
+    return Depends(check)
+
+
+Viewer = Annotated[User, needs("viewer")]
+Analyst = Annotated[User, needs("analyst")]
+Admin = Annotated[User, needs("admin")]
+
+
+class Credentials(BaseModel):
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=256)
+
+
+class NewUser(Credentials):
+    role: Literal["viewer", "analyst", "admin"]
+
+
+class NewAsset(BaseModel):
+    name: str = Field("", max_length=200)
+    kind: Kind
+    target: str = Field(min_length=1, max_length=2000)
+    ports: str | None = Field(None, max_length=500)
+    authorization: str = Field(max_length=2000)
+
+
+class Authorization(BaseModel):
+    authorized: bool
+    note: str = Field("", max_length=2000)
+
+
+class NewScan(BaseModel):
+    asset_id: int
+
+
+class NewStatus(BaseModel):
+    status: Status
+    note: str = Field("", max_length=2000)
+
+
+class Filters(BaseModel):
+    asset_id: int | None = None
+    scan_id: int | None = None
+    kind: Kind | None = None
+    severity: list[Severity] = []
+    status: list[Status] = []
+    q: str | None = Field(None, max_length=200)
+
+
+class Page(Filters):
+    limit: int = Field(50, ge=1, le=500)
+    offset: int = Field(0, ge=0)
+
+
+@app.get("/api/health")
+def health(db: Db):
+    db.execute(select(1))
+    return {"status": "ok"}
+
+
+# The session cookie is SameSite=Strict and every change needs a JSON body or a non-GET method, which stops
+# cross-site requests from acting for a logged-in user.
+@app.post("/api/login")
+def login(body: Credentials, response: Response, db: Db):
+    token, user = auth.login(db, body.username, body.password)
+    response.set_cookie(COOKIE, token, max_age=int(auth.LIFETIME.total_seconds()), httponly=True, samesite="strict",
+                        secure=config.flag("UNISEC_COOKIE_SECURE", "1"))
+    return {"username": user.username, "role": user.role}
+
+
+@app.post("/api/logout")
+def logout(response: Response, db: Db, unisec_session: Annotated[str | None, Cookie()] = None):
+    if unisec_session:
+        auth.logout(db, unisec_session)
+    response.delete_cookie(COOKIE)
+    return {}
+
+
+@app.get("/api/me")
+def me(user: Viewer):
+    return {"username": user.username, "role": user.role, "ai": ai.configured()}
+
+
+@app.get("/api/summary")
+def summary(_u: Viewer, db: Db):
+    return service.summary(db)
+
+
+@app.get("/api/assets")
+def assets(_u: Viewer, db: Db):
+    return [service.asset_dict(a) for a in db.scalars(select(Asset).order_by(Asset.id.desc()))]
+
+
+@app.post("/api/assets", status_code=201)
+def add_asset(body: NewAsset, user: Analyst, db: Db):
+    return service.asset_dict(service.create_asset(db, user.username, **body.model_dump()))
+
+
+@app.patch("/api/assets/{asset_id}")
+def authorize(asset_id: int, body: Authorization, user: Analyst, db: Db):
+    return service.asset_dict(service.set_authorized(db, user.username, asset_id, body.authorized, body.note))
+
+
+@app.get("/api/scans")
+def scans(_u: Viewer, db: Db, asset_id: int | None = None, limit: Annotated[int, Query(ge=1, le=500)] = 50):
+    service.reap(db)
+    db.commit()
+    s = select(Scan).options(joinedload(Scan.asset)).order_by(Scan.id.desc()).limit(limit)
+    return [service.scan_dict(x) for x in db.scalars(s.where(Scan.asset_id == asset_id) if asset_id else s)]
+
+
+@app.get("/api/scans/{scan_id}")
+def scan(scan_id: int, _u: Viewer, db: Db):
+    return service.scan_dict(service.get(db, Scan, scan_id))
+
+
+@app.post("/api/scans", status_code=202)
+def start_scan(body: NewScan, user: Analyst, db: Db, background: BackgroundTasks):
+    row = service.create_scan(db, user.username, body.asset_id)
+    if config.broker_url():
+        from .worker import scan as task
+        try:
+            task.delay(row.id)
+        except Exception as e:
+            row.status, row.error = "failed", "The job queue is not reachable"
+            db.commit()
+            raise Problem(row.error, 503) from e
+    else:
+        background.add_task(engine.execute, row.id)
+    return service.scan_dict(row)
+
+
+@app.get("/api/findings")
+def findings(_u: Viewer, db: Db, page: Annotated[Page, Query()]):
+    rows, total = service.list_findings(db, **page.model_dump())
+    return {"total": total, "items": [service.finding_dict(f) for f in rows]}
+
+
+@app.patch("/api/findings/{finding_id}")
+def set_status(finding_id: int, body: NewStatus, user: Analyst, db: Db):
+    return service.finding_dict(service.set_status(db, user.username, finding_id, body.status, body.note))
+
+
+@app.post("/api/findings/{finding_id}/explain")
+def explain(finding_id: int, user: Analyst, db: Db):
+    f = service.get(db, FindingRow, finding_id)
+    text = ai.explain(f)
+    service.audit(db, user.username, "ai.explain", f"finding {f.id}")
+    db.commit()
+    return {"text": text}
+
+
+@app.post("/api/ai/summary")
+def ai_summary(body: Filters, user: Analyst, db: Db):
+    rows, total = service.list_findings(db, limit=500, **body.model_dump())
+    if not rows:
+        raise Problem("There are no findings to summarise")
+    text = ai.summarise(rows, total)
+    service.audit(db, user.username, "ai.summary", "findings", **body.model_dump(exclude_defaults=True))
+    db.commit()
+    return {"text": text}
+
+
+@app.get("/api/report")
+def report(user: Viewer, db: Db, filters: Annotated[Filters, Query()], fmt: Literal["json", "csv", "pdf"] = "pdf"):
+    chosen = filters.model_dump(exclude_defaults=True, exclude={"fmt"})
+    rows, total = service.list_findings(db, limit=service.MAX_ROWS, **filters.model_dump())
+    body = reports.render(fmt, rows, total, ", ".join(f"{k}={v}" for k, v in chosen.items()) or "all findings")
+    service.audit(db, user.username, "report.export", fmt, **chosen)
+    db.commit()
+    return Response(body, media_type=reports.TYPES[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="unisec-report.{fmt}"'})
+
+
+@app.get("/api/audit")
+def audit_log(_u: Admin, db: Db, limit: Annotated[int, Query(ge=1, le=1000)] = 200):
+    return [{"at": service.stamp(a.at), "actor": a.actor, "action": a.action, "subject": a.subject, "detail": a.detail}
+            for a in db.scalars(select(Audit).order_by(Audit.id.desc()).limit(limit))]
+
+
+@app.get("/api/users")
+def users(_u: Admin, db: Db):
+    return [{"username": u.username, "role": u.role} for u in db.scalars(select(User).order_by(User.username))]
+
+
+@app.post("/api/users", status_code=201)
+def add_user(body: NewUser, user: Admin, db: Db):
+    u = auth.create_user(db, user.username, body.username, body.password, body.role)
+    return {"username": u.username, "role": u.role}
+
+
+@app.delete("/api/users/{username}")
+def delete_user(username: str, user: Admin, db: Db):
+    if username == user.username:
+        raise Problem("You cannot remove your own account")
+    auth.remove_user(db, user.username, username)
+    return {}

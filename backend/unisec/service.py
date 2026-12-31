@@ -1,0 +1,150 @@
+"""Everything the API and the CLI can do. Each function that changes something writes an audit entry."""
+from datetime import timedelta
+
+from sqlalchemy import case, func, or_, select, update
+from sqlalchemy.orm import Session, joinedload
+
+from . import targets
+from .db import Asset, Audit, FindingRow, Scan, ScanFinding, utcnow
+from .schema import SEVERITIES
+
+STALE = timedelta(hours=2)
+MAX_ROWS = 10_000
+
+
+class Problem(ValueError):
+    """A request that cannot be carried out; the message is shown to the user."""
+
+    def __init__(self, message: str, code: int = 400):
+        super().__init__(message)
+        self.code = code
+
+
+def audit(db: Session, actor: str, action: str, subject: str, **detail) -> None:
+    db.add(Audit(actor=actor, action=action, subject=subject[:300], detail=detail))
+
+
+def get(db: Session, model, item_id: int):
+    row = db.get(model, item_id)
+    if not row:
+        raise Problem(f"{model.__name__.removesuffix('Row')} {item_id} not found", 404)
+    return row
+
+
+def create_asset(db: Session, actor: str, *, name: str, kind: str, target: str, authorization: str,
+                 ports: str | None = None, local: bool = False) -> Asset:
+    if len(authorization.strip()) < 10:
+        raise Problem("State who authorised scanning this asset and on what basis (at least 10 characters)")
+    try:
+        target = targets.validate(kind, target, ports, local)
+    except targets.TargetError as e:
+        audit(db, actor, "asset.refused", target, kind=kind, reason=str(e))
+        db.commit()
+        raise Problem(str(e)) from e
+    asset = Asset(name=name.strip() or target[:200], kind=kind, target=target, ports=ports or None,
+                  authorized_by=actor, authorization_note=authorization.strip())
+    db.add(asset)
+    db.flush()
+    audit(db, actor, "asset.create", f"asset {asset.id}", kind=kind, target=target, authorization=authorization.strip())
+    db.commit()
+    return asset
+
+
+def set_authorized(db: Session, actor: str, asset_id: int, authorized: bool, note: str = "") -> Asset:
+    asset = get(db, Asset, asset_id)
+    if authorized and not asset.authorized:
+        if len(note.strip()) < 10:
+            raise Problem("State who authorised scanning this asset and on what basis (at least 10 characters)")
+        asset.authorized_by, asset.authorization_note, asset.authorized_at = actor, note.strip(), utcnow()
+    asset.authorized = authorized
+    audit(db, actor, "asset.authorize" if authorized else "asset.revoke", f"asset {asset.id}", note=note.strip())
+    db.commit()
+    return asset
+
+
+def create_scan(db: Session, actor: str, asset_id: int) -> Scan:
+    # The row lock makes two simultaneous requests wait for each other (PostgreSQL; SQLite has a single writer)
+    asset = db.scalar(select(Asset).where(Asset.id == asset_id).with_for_update())
+    if not asset:
+        raise Problem(f"Asset {asset_id} not found", 404)
+    if not asset.authorized:
+        raise Problem("Scanning this asset is not authorised", 403)
+    reap(db)
+    if db.scalar(select(Scan.id).where(Scan.asset_id == asset_id, Scan.status.in_(("queued", "running")))):
+        raise Problem("A scan of this asset is already running", 409)
+    scan = Scan(asset=asset, requested_by=actor, status="queued", checks={})
+    db.add(scan)
+    db.flush()
+    audit(db, actor, "scan.start", f"scan {scan.id}", asset=asset_id, target=asset.target)
+    db.commit()
+    return scan
+
+
+def reap(db: Session) -> None:
+    """Scans whose worker died would otherwise stay 'running' and block their asset."""
+    db.execute(update(Scan).where(Scan.status.in_(("queued", "running")), Scan.created_at < utcnow() - STALE)
+               .values(status="failed", error="The worker stopped before the scan finished", finished_at=utcnow()))
+
+
+def findings_query(*, asset_id=None, scan_id=None, kind=None, severity=None, status=None, q=None):
+    s = select(FindingRow).options(joinedload(FindingRow.asset))
+    if asset_id:
+        s = s.where(FindingRow.asset_id == asset_id)
+    if scan_id:
+        s = s.join(ScanFinding, ScanFinding.finding_id == FindingRow.id).where(ScanFinding.scan_id == scan_id)
+    if kind:
+        s = s.where(FindingRow.asset.has(Asset.kind == kind))
+    if severity:
+        s = s.where(FindingRow.severity.in_(severity))
+    if status:
+        s = s.where(FindingRow.status.in_(status))
+    if q:
+        s = s.where(or_(*(c.icontains(q, autoescape=True) for c in (
+            FindingRow.title, FindingRow.location, FindingRow.cve, FindingRow.cwe, FindingRow.rule_id))))
+    return s
+
+
+def list_findings(db: Session, limit: int = 100, offset: int = 0, **filters) -> tuple[list[FindingRow], int]:
+    s = findings_query(**filters)
+    total = db.scalar(select(func.count()).select_from(s.with_only_columns(FindingRow.id).subquery()))
+    rank = case({x: i for i, x in enumerate(SEVERITIES)}, value=FindingRow.severity)
+    rows = db.scalars(s.order_by(rank, FindingRow.id.desc()).limit(min(limit, MAX_ROWS)).offset(offset))
+    return list(rows), total
+
+
+def set_status(db: Session, actor: str, finding_id: int, status: str, note: str = "") -> FindingRow:
+    f = get(db, FindingRow, finding_id)
+    audit(db, actor, "finding.status", f"finding {f.id}", old=f.status, new=status, note=note)
+    f.status = status
+    db.commit()
+    return f
+
+
+def summary(db: Session) -> dict:
+    rows = db.execute(select(FindingRow.severity, func.count()).where(FindingRow.status.in_(("open", "acknowledged")))
+                      .group_by(FindingRow.severity)).all()
+    counts = dict(rows)
+    return {"open": {s: counts.get(s, 0) for s in SEVERITIES}, "assets": db.scalar(select(func.count(Asset.id))),
+            "scans": db.scalar(select(func.count(Scan.id)))}
+
+
+def finding_dict(f: FindingRow) -> dict:
+    keys = ("id", "asset_id", "rule_id", "title", "severity", "status", "cvss", "cve", "cwe", "location", "description",
+            "remediation", "evidence", "references", "source")
+    return {k: getattr(f, k) for k in keys} | {
+        "asset": f.asset.name, "kind": f.asset.kind, "first_seen": stamp(f.first_seen), "last_seen": stamp(f.last_seen)}
+
+
+def scan_dict(s: Scan) -> dict:
+    keys = ("id", "asset_id", "status", "requested_by", "error", "checks", "finding_count")
+    return {k: getattr(s, k) for k in keys} | {"asset": s.asset.name, "kind": s.asset.kind} | {
+        k: stamp(getattr(s, k)) for k in ("created_at", "started_at", "finished_at")}
+
+
+def asset_dict(a: Asset) -> dict:
+    keys = ("id", "name", "kind", "target", "ports", "authorized", "authorized_by", "authorization_note")
+    return {k: getattr(a, k) for k in keys} | {"authorized_at": stamp(a.authorized_at)}
+
+
+def stamp(t) -> str | None:
+    return t.isoformat(timespec="seconds") + "Z" if t else None

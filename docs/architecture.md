@@ -1,0 +1,81 @@
+# Architecture
+
+```
+browser ──> Next.js dashboard ──/api──> FastAPI ──> Redis ──> Celery worker ─┐
+                                           │                                  ├─> engine ──> scanners ──> targets
+terminal ──> unisec (Typer) ───────────────┼──────────────────────────────────┘      │
+                                           └────────────> PostgreSQL <───────────────┘
+```
+
+| File in `backend/unisec` | Job |
+|---|---|
+| `targets.py` | Decides what may be scanned |
+| `service.py` | Everything a user can do; used by both interfaces; writes the audit log |
+| `engine.py` | Runs the checks of one scan and stores the result |
+| `scanners/` | One module per domain |
+| `tools.py` | Runs external programs, clones repositories, lists files |
+| `intel.py` | CVE and CVSS data from OSV and NVD |
+| `schema.py`, `db.py` | The finding format and the tables |
+| `auth.py`, `reports.py`, `ai.py` | Logins and roles, exports, the AI assistant |
+| `api.py`, `cli.py`, `worker.py` | Thin entry points |
+
+## How a scan runs
+
+1. `service.create_scan` checks the authorisation, refuses a second scan of the same asset, and writes an audit entry.
+2. The command line runs `engine.execute` directly. The API gives it to Celery, or to a thread of its own process when
+   `CELERY_BROKER_URL` is not set, which saves small installations from running Redis.
+3. The engine checks the authorisation again and runs each check on its own. A check ends as `ok`, `skipped: reason` or
+   `error: reason`. The dashboard and the command line show this, so a missing tool never looks like a clean result. If no
+   check ends as `ok`, the scan fails.
+4. Findings are stored. A finding seen before keeps its status.
+
+A queued or running scan counts as failed two hours after it was created, so a crashed worker does not block its asset.
+
+## Findings
+
+Every scanner returns `schema.Finding`: rule, title, severity, description, fix, location, evidence, CWE, CVE, CVSS and
+references. Severity follows CVSS where a score exists.
+
+**Duplicates.** The fingerprint is a hash of `dedup_key`, or of rule and location if there is none. Two tools that report
+the same dependency CVE or the same secret use the same key, so one finding remains, with the higher severity. Code
+findings use the text of the line, not its number, so they survive edits elsewhere in the file.
+
+**Status.** `open`, `acknowledged`, `accepted_risk`, `false_positive`, `fixed`. A finding becomes `fixed` by itself only
+when the check that found it ran correctly and no longer reports it. It is reopened if it comes back.
+
+**History.** `scan_findings` records which findings each scan saw.
+
+## Adding a check
+
+A scanner module has one context manager that returns named functions:
+
+```python
+@contextmanager
+def checks(target, ports=None):
+    with tools.checkout(target) as root:
+        yield {"secrets": lambda: secrets(root), "my-check": lambda: my_check(root)}
+```
+
+1. Write a function that returns `Finding` objects. Raise `CheckSkipped("reason")` if it cannot run here.
+2. Redact secrets before they go into `evidence`.
+3. Connect only through `targets.py`, and start programs only through `tools.run`.
+4. Add a test with a vulnerable and a clean example to the module's test file.
+
+A new domain also needs an entry in `scanners/__init__.py` and in `schema.Kind`.
+
+## Dashboard
+
+`frontend/app` has one file per page. The components come from [Astryx](https://astryx.atmeta.com/), Meta's open-source
+React library, with its neutral theme. `ui.tsx` holds the few pieces that pages share; `shell.tsx` holds the theme, the
+login check and the navigation. All styles and fonts are served by the dashboard itself, so the browser contacts no other
+host.
+
+Astryx is in beta and may change between releases, so its versions are pinned exactly. Raise `@astryxdesign/core` and
+`@astryxdesign/theme-neutral` together, read the release notes, and open every page afterwards.
+
+## Known limits
+
+- Tables are created automatically but never altered. Add Alembic before the first schema change after release.
+- Redis keeps no data on disk. Scans still queued when it restarts are marked as failed after two hours.
+- Reports contain at most 10,000 findings.
+- The PDF font covers Latin text. JSON and CSV have no such limit.
