@@ -1,4 +1,6 @@
 """Web checks. Safe by design: read requests to one host only, no payload that could change data."""
+# Test of the unisec action: these lines move the code below.
+# Never merged.
 import contextlib
 import http.client
 import json
