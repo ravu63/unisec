@@ -8,9 +8,9 @@ from typing import Annotated
 import typer
 from sqlalchemy import select
 
-from . import advice, ai, auth, engine, reports, service
+from . import advice, ai, auth, engine, reports, review, service, targets
 from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
-from .schema import SEVERITIES
+from .schema import SEVERITIES, CheckSkipped
 
 app = typer.Typer(no_args_is_help=True, help="Unified vulnerability scanner. Scan only what you are authorised to scan.")
 COLOR = {"critical": "bright_red", "high": "red", "medium": "yellow", "low": "blue", "info": "white",
@@ -98,6 +98,39 @@ def scan(asset_id: int, as_json: Json = False,
         bad = SEVERITIES[:SEVERITIES.index(fail_on) + 1] if fail_on else []
         if any(f.severity in bad and f.status in ("open", "acknowledged") for f in rows):
             raise typer.Exit(2)
+
+
+@app.command()
+def check(path: str, authorization: Annotated[str, typer.Option(help="Who authorised the scan, and on what basis")],
+          base: Annotated[str | None, typer.Option(help="Report only what is new since this branch or commit")] = None,
+          fail_on: Annotated[str | None, typer.Option(help="Exit with code 2 if a reported problem has this severity or worse")] = None,
+          exclude: Annotated[list[str] | None, typer.Option(help="Ignore files that match, for example 'tests/*'. May be repeated")] = None,
+          sarif: Annotated[Path | None, typer.Option(help="Write all problems for GitHub's Security tab")] = None,
+          summary: Annotated[Path | None, typer.Option(help="Write the reported problems as Markdown")] = None,
+          annotations: Annotated[Path | None, typer.Option(help="Write notes for GitHub Actions")] = None):
+    """Check a repository in a build pipeline. Stores nothing; for the history of findings, use scan."""
+    if fail_on and fail_on not in SEVERITIES:
+        raise typer.BadParameter(f"--fail-on must be one of {', '.join(SEVERITIES)}")
+    if len(authorization.strip()) < 10:
+        raise typer.BadParameter("--authorization must say who allowed the scan, and why")
+    typer.echo(f"Authorised by: {authorization.strip()}", err=True)
+    try:
+        r = review.review(path, base, tuple(exclude or ()))
+    except (targets.TargetError, CheckSkipped) as e:
+        raise service.Problem(str(e)) from e
+    for file, text in ((sarif, lambda: review.sarif(r.everything)), (summary, lambda: review.summary(r, bool(base))),
+                       (annotations, lambda: review.annotations(r.new))):
+        if file:
+            file.write_text(text(), "utf-8")
+    for f in r.new:
+        typer.echo("  ".join([typer.style(f.severity, fg=COLOR[f.severity]), f.title, f.location]))
+    typer.echo(f"{len(r.new)} new, {len(r.everything) - len(r.new)} already there" if base else f"{len(r.new)} found", err=True)
+    for p in r.problems:
+        typer.secho(f"Check failed: {p}", fg="red", err=True)
+    if fail_on and any(f.severity in SEVERITIES[:SEVERITIES.index(fail_on) + 1] for f in r.new):
+        raise typer.Exit(2)
+    if r.problems:
+        raise typer.Exit(1)
 
 
 @app.command()

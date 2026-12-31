@@ -176,8 +176,8 @@ def secrets(root: Path) -> Iterator[Finding]:
 DATA_FILE = re.compile(r"(?i)\.(?:db|sqlite3?|mdb|kdbx|dump)$")
 
 
-def history(root: Path) -> Iterator[Finding]:
-    """Secrets and databases in any commit of any branch. What the files contain today is left to the other checks."""
+def history(root: Path, tips: set[str] | None = None) -> Iterator[Finding]:
+    """Secrets and databases in any commit of any branch, or up to the given commits. What the files contain today is left to the other checks."""
     current = {(value, redact(line)) for path, text in tools.files(root) for line in text.splitlines() if len(line) <= 2000
                for _, value in secrets_in(line)}
     leaks: dict[tuple[str, str, str], dict] = {}
@@ -185,7 +185,7 @@ def history(root: Path) -> Iterator[Finding]:
     commit = path = ""
     header = False
     # newest commit first; shortcut: secrets that exist only in the resolution of a merge conflict are missed
-    for line in tools.git_log(root):
+    for line in tools.git_log(root, tips):
         if line.startswith("commit "):
             commit, header = line[7:], False
         elif line.startswith("diff --git "):

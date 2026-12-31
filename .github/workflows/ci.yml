@@ -29,6 +29,33 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
 
+  # The action on a repository with an old problem on main and a new one in the change
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          git config --global user.name ci && git config --global user.email ci@example.com
+          git init -q -b main sample && cd sample
+          printf 'import os\nos.system("ls " + x)\n' > old.py && git add -A && git commit -q -m old
+          git switch -q -c change
+          printf 'import pickle\npickle.loads(x)\n' > 'new file.py' && printf 'jinja2==2.10\n' > requirements.txt
+          git add -A && git commit -q -m new
+      - { uses: ./, id: bad, continue-on-error: true, with: { path: sample, base: main, security-tab: "false" } }
+      - { uses: ./, id: tolerated, with: { path: sample, base: main, security-tab: "false", fail-on: none } }
+      - { uses: ./, id: excluded, with: { path: sample, base: main, security-tab: "false", exclude: "new*\nrequirements.txt" } }
+      - run: |
+          test "$BAD" = failure
+          test "$NEW" -ge 2
+          test "$NONE" = 0
+          grep -q '"new%20file.py"' "$SARIF" || grep -q '"old.py"' "$SARIF"
+        env:
+          BAD: ${{ steps.bad.outcome }}
+          NEW: ${{ steps.tolerated.outputs.new }}
+          NONE: ${{ steps.excluded.outputs.new }}
+          SARIF: ${{ steps.excluded.outputs.sarif }}
+
   # The one place that proves the images build and the whole stack starts
   docker:
     runs-on: ubuntu-latest

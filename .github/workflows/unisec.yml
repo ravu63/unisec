@@ -1,0 +1,25 @@
+# unisec checks itself. Also the example to copy: replace "./" with "ravu63/unisec@<commit>".
+name: unisec
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+permissions:
+  contents: read
+  security-events: write # for the Security tab
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # the comparison needs the history
+      - uses: ./
+        with:
+          # deliberately bad samples, and the patterns that find them
+          exclude: |
+            backend/tests/*
+            .github/stack-test/*
+            backend/unisec/scanners/code.py

@@ -73,30 +73,67 @@ def checkout(target: str, history: bool = False) -> Iterator[Path]:
         yield dest
 
 
-def git_log(root: Path, timeout: int = 900) -> Iterator[str]:
-    """Every change of every branch, newest first: "commit <id> <date>" lines followed by diffs without context.
+@contextlib.contextmanager
+def borrowed(root: Path) -> Iterator[tuple[str, dict]]:
+    """(git directory, environment) of an empty repository of ours that borrows the objects of the one in root.
 
-    Git runs programs named in a repository's own configuration, and refuses repositories of other users. So the
-    commits are read through an empty repository of ours that borrows the objects.
+    Git runs programs named in a repository's own configuration, and refuses repositories of other users. Here it
+    sees neither.
     """
     git = root / ".git"
     if git.is_symlink() or not git.is_dir():
         raise CheckSkipped("not the top directory of a Git repository")
     if (git / "shallow").exists():
         raise CheckSkipped("only the latest commit was downloaded")
+    env = {k: v for k, v in os.environ.items() if not k.startswith((*SECRET_ENV, "GIT_"))}
+    env |= {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
+    kind = "sha256" if any(len(t) == 64 for t in _tips(git)) else "sha1"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        subprocess.run(["git", "init", "--quiet", "--bare", "--template=", f"--object-format={kind}", d], check=True,
+                       capture_output=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
+        Path(d, "objects", "info").mkdir(exist_ok=True)
+        Path(d, "objects", "info", "alternates").write_text((git / "objects").resolve().as_posix() + "\n", "utf-8", newline="\n")
+        yield d, env
+
+
+def _tips(git: Path) -> set[str]:
     refs = [p for p in (git / "refs").rglob("*") if p.is_file()] + [git / "HEAD", git / "packed-refs"]
     tips = {m for p in refs if p.is_file()
             for m in re.findall(r"^(?:[0-9a-f]{64}|[0-9a-f]{40})\b", p.read_text("utf-8", "replace"), re.MULTILINE)}
     if not tips:
         raise CheckSkipped("the Git repository has no commits")
-    env = {k: v for k, v in os.environ.items() if not k.startswith((*SECRET_ENV, "GIT_"))}
-    env |= {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"}
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, tempfile.TemporaryFile("w+", encoding="utf-8") as err:
-        kind = "sha256" if any(len(t) == 64 for t in tips) else "sha1"
-        subprocess.run(["git", "init", "--quiet", "--bare", "--template=", f"--object-format={kind}", d], check=True,
-                       capture_output=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
-        Path(d, "objects", "info").mkdir(exist_ok=True)
-        Path(d, "objects", "info", "alternates").write_text((git / "objects").resolve().as_posix() + "\n", "utf-8", newline="\n")
+    return tips
+
+
+def merge_base(root: Path, base: str) -> tuple[str, str]:
+    """(commit where this work left base, current commit)"""
+    def git(*args):
+        # reading references runs no programs; safe.directory: the files may belong to another user, as in a container
+        p = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(root), *args], capture_output=True, text=True,
+                           check=False, timeout=60, stdin=subprocess.DEVNULL)
+        if p.returncode:
+            raise targets.TargetError(f"Cannot compare with {base}: {p.stderr.strip()[-200:] or 'no common commit'}. "
+                                      "The whole history is needed (fetch-depth: 0 in GitHub Actions)")
+        return p.stdout.strip()
+    head = git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}")
+    return git("merge-base", git("rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}"), head), head
+
+
+@contextlib.contextmanager
+def tree(root: Path, commit: str) -> Iterator[Path]:
+    """The files of a commit in a temporary directory."""
+    with borrowed(root) as (d, env), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as out:
+        for args in (["read-tree", commit], ["checkout-index", "--all", "--force"]):
+            subprocess.run(["git", "--git-dir", d, "--work-tree", out, "-c", "core.symlinks=false", "-c", "core.bare=false", *args],
+                           check=True, capture_output=True, timeout=300, env=env, cwd=out, stdin=subprocess.DEVNULL)
+        yield Path(out).resolve()
+
+
+def git_log(root: Path, tips: set[str] | None = None, timeout: int = 900) -> Iterator[str]:
+    """Every change up to the given commits, or of every branch, newest first: "commit <id> <date>" lines followed by
+    diffs without context."""
+    with borrowed(root) as (d, env), tempfile.TemporaryFile("w+", encoding="utf-8") as err:
+        tips = tips or _tips(root / ".git")
         p = subprocess.Popen(  # files above 1 MB count as binary, like in files()
             ["git", "--git-dir", d, "-c", "core.quotePath=false", "-c", f"core.bigFileThreshold={MAX_FILE}", "log", "--stdin",
              "-p", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--diff-filter=AM",

@@ -130,6 +130,34 @@ git pull
 docker compose up -d --build
 ```
 
+## In your pull requests
+
+unisec can look at every pull request and say what is **new**. Old problems stay out of the way, and moved code does not count.
+
+```yaml
+# .github/workflows/unisec.yml
+name: unisec
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+  security-events: write # for the Security tab
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: ravu63/unisec@main # better: a commit instead of main
+        with:
+          fail-on: high          # or critical, medium, low, none
+          exclude: |
+            tests/*
+```
+
+New problems appear next to the changed lines and in the summary of the run, and stop the check if they are serious. The Security tab gets the full list. Nothing in the pull request is executed. Allow about four minutes; most of that is building the scanner. More: [docs/github.md](docs/github.md).
+
 ## Commands
 
 Everything the dashboard does, without the dashboard. In Docker, put `docker compose exec worker` in front.
@@ -139,6 +167,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec asset-add code ./my-project --authorization "Our own repository"` | Register something to scan, and who allowed it. Also `web`, `network`, `cloud` |
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
+| `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
 | `unisec suggest 1` | What to do first |
 | `unisec findings --severity critical` | Search the findings |
 | `unisec status 17 false_positive` | Overrule the inspector |
@@ -174,6 +203,7 @@ No. The to-do list is made without one.
 
 - [Scanners](docs/scanners.md): what each check looks for, and what it cannot see
 - [Security](docs/security.md): permission, limits, privacy, deployment checklist
+- [GitHub](docs/github.md): the action, its settings and its limits
 - [Reference](docs/reference.md): settings, commands, API
 - [Architecture](docs/architecture.md): how a scan runs, adding a check
 - [AWS read-only policy](docs/aws-readonly-policy.json)

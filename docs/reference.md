@@ -35,6 +35,7 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `assets` | List assets |
 | `revoke ASSET` | Withdraw the authorisation |
 | `scan ASSET` | Scan now. `--fail-on SEVERITY` |
+| `check PATH --authorization TEXT` | Check a repository in a pipeline without storing anything. `--base`, `--fail-on`, `--exclude`, `--sarif`, `--summary`, `--annotations` |
 | `scans` | Scan history |
 | `findings` | Search: `--asset-id`, `--scan-id`, `--kind`, `--severity`, `--status`, `--q`, `--limit` |
 | `status FINDING STATUS` | Change a status. `--note` |

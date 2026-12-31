@@ -1,0 +1,98 @@
+name: unisec
+description: Reports the security problems a pull request brings, and fills GitHub's Security tab. Never runs the code it checks.
+branding: { icon: tag, color: yellow }
+
+inputs:
+  authorization:
+    description: Who allowed the scan. The default names your repository, because only its maintainers can add a workflow.
+    default: "Maintainers of ${{ github.repository }}, by adding the workflow ${{ github.workflow }}"
+  fail-on:
+    description: Fail a pull request with a new problem of this severity or worse (critical, high, medium, low), or none
+    default: high
+  exclude:
+    description: Files to ignore, one pattern per line, for example tests/*
+    default: ""
+  base:
+    description: Commit or branch to compare with. The default is the base of the pull request; other events report everything.
+    default: ${{ github.event.pull_request.base.sha }}
+  path:
+    description: The repository, if it is not the workspace itself
+    default: "."
+  security-tab:
+    description: Send all problems to the Security tab. Needs "security-events write"; private repositories also need GitHub Code Security.
+    default: "true"
+
+outputs:
+  new:
+    description: Number of reported problems
+    value: ${{ steps.check.outputs.new }}
+  sarif:
+    description: File with all problems
+    value: ${{ steps.check.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build unisec
+      shell: bash
+      env: { CONTEXT: "${{ github.action_path }}/backend" }
+      run: docker build --quiet --tag unisec-action "$CONTEXT"
+
+    - name: Check
+      id: check
+      shell: bash
+      # Values reach the script as variables: a branch or file name must never become part of a command.
+      env:
+        AUTHORIZATION: ${{ inputs.authorization }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        EXCLUDE: ${{ inputs.exclude }}
+        BASE: ${{ inputs.base }}
+        SOURCE: ${{ github.workspace }}/${{ inputs.path }}
+      run: |
+        OUT=$(mktemp -d "$RUNNER_TEMP/unisec-XXXXXX")
+        args=(--authorization "$AUTHORIZATION" --sarif /out/unisec.sarif --summary /out/summary.md --annotations /out/annotations.txt)
+        if [ -n "$BASE" ]; then
+          args+=(--base "$BASE")
+          if [ "$FAIL_ON" != none ]; then args+=(--fail-on "$FAIL_ON"); fi
+        fi
+        while IFS= read -r pattern; do
+          if [ -n "$pattern" ]; then args+=(--exclude "$pattern"); fi
+        done <<< "$EXCLUDE"
+        # Scanned files must not give orders to the runner through the log.
+        token=$(openssl rand -hex 16)
+        echo "::stop-commands::$token"
+        code=0
+        docker run --rm --read-only --tmpfs /tmp:size=2g --cap-drop ALL --security-opt no-new-privileges \
+          --user "$(id -u):$(id -g)" --env DATABASE_URL=sqlite:////tmp/unisec.db \
+          --volume "$(realpath "$SOURCE"):/src:ro" --volume "$OUT:/out" \
+          unisec-action unisec check /src "${args[@]}" || code=$?
+        echo
+        echo "::$token::"
+        if [ -f "$OUT/annotations.txt" ]; then cat "$OUT/annotations.txt"; fi
+        if [ -f "$OUT/summary.md" ]; then head -c 900000 "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        {
+          echo "code=$code"
+          echo "sarif=$OUT/unisec.sarif"
+          echo "new=$(sed -n '1s/^## unisec: \([0-9]*\|no\) .*/\1/p' "$OUT/summary.md" 2>/dev/null | sed 's/no/0/')"
+          if [ -f "$OUT/unisec.sarif" ]; then echo "ready=true"; fi
+        } >> "$GITHUB_OUTPUT"
+
+    # A pull request from a fork has no right to write there. Its result is in the check and the summary.
+    - name: Fill the Security tab
+      if: >-
+        inputs.security-tab == 'true' && steps.check.outputs.ready == 'true' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.check.outputs.sarif }}
+        category: unisec
+
+    - name: Result
+      shell: bash
+      env: { CODE: "${{ steps.check.outputs.code }}" }
+      run: |
+        case "$CODE" in
+          0) ;;
+          2) echo "::error title=unisec::This change brings new security problems. They are listed in the summary of this run."; exit 1 ;;
+          *) echo "::error title=unisec::The check could not be completed. See the log and the summary."; exit 1 ;;
+        esac

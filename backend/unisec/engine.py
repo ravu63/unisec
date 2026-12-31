@@ -16,11 +16,21 @@ log = logging.getLogger("unisec")
 
 
 def run_checks(kind: str, target: str, ports: str | None = None) -> tuple[list[Finding], dict[str, str]]:
-    """Run every check of a domain. One failing check never hides the results of the others."""
+    """Run every check of a domain. A scan in which no check worked is a failure, not a clean result."""
+    found, outcome = collect(kind, target, ports)
+    if "ok" not in outcome.values():
+        raise RuntimeError("No check could run: " + "; ".join(f"{k}: {v}" for k, v in outcome.items()))
+    return found, outcome
+
+
+def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, ...] = ()) -> tuple[list[Finding], dict[str, str]]:
+    """One failing check never hides the results of the others."""
     found: dict[str, Finding] = {}
     outcome: dict[str, str] = {}
     with SCANNERS[kind](target, ports) as checks:
         for name, check in checks.items():
+            if name in skip:
+                continue
             try:
                 results = _call(check)
                 outcome[name] = "ok"
@@ -36,8 +46,6 @@ def run_checks(kind: str, target: str, ports: str | None = None) -> tuple[list[F
                 old = found.get(f.fingerprint)
                 if not old or SEVERITIES.index(f.severity) < SEVERITIES.index(old.severity):
                     found[f.fingerprint] = f
-    if "ok" not in outcome.values():
-        raise RuntimeError("No check could run: " + "; ".join(f"{k}: {v}" for k, v in outcome.items()))
     return sorted(found.values(), key=lambda f: (SEVERITIES.index(f.severity), f.location, f.rule_id)), outcome
 
 
