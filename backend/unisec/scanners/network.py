@@ -50,6 +50,14 @@ BANNERS = [
 ]
 
 
+# nmap's name for a product -> the name NVD files its CVEs under. Without this, NVD answers "no CVEs".
+NVD_NAMES = {
+    "igor_sysoev:nginx": "f5:nginx", "vsftpd:vsftpd": "vsftpd_project:vsftpd", "mysql:mysql": "oracle:mysql",
+    "redislabs:redis": "redis:redis", "mortbay:jetty": "eclipse:jetty", "elasticsearch:elasticsearch": "elastic:elasticsearch",
+    "matt_johnston:dropbear_ssh_server": "dropbear_ssh_project:dropbear_ssh",
+}
+
+
 def identify(host: str, ip: str, port: int, banner: str) -> Service:
     for rx, name, product in BANNERS:
         if m := re.search(rx, banner, re.IGNORECASE | re.MULTILINE):
@@ -113,7 +121,8 @@ def parse_nmap(xml: str, names: dict[str, str]) -> list[Service]:
             if cpe:
                 vendor, product, version = cpe.split(":")[2:5]
                 num = re.match(r"\d[\d.]*", version)
-                cpe = f"cpe:2.3:a:{vendor}:{product}:{num[0].rstrip('.')}:*:*:*:*:*:*:*" if num else ""
+                name23 = NVD_NAMES.get(f"{vendor}:{product}", f"{vendor}:{product}")
+                cpe = f"cpe:2.3:a:{name23}:{num[0].rstrip('.')}:*:*:*:*:*:*:*" if num else ""
             name = "https" if get("tunnel") == "ssl" and get("name") == "http" else get("name")
             port = int(p.get("portid"))
             out.append(Service(names.get(ip, ip), ip, port, name or NAMES.get(port, "unknown"),
@@ -200,4 +209,6 @@ def cves(services: list[Service]) -> list[Finding]:
     known = [(s.where, s.cpe) for s in services if s.cpe]
     if not known:
         raise CheckSkipped("no service reported a recognisable version")
+    # NVD files Redis CVEs under two vendors, with no overlap
+    known += [(w, c.replace(":redis:redis:", ":redislabs:redis:")) for w, c in known if ":redis:redis:" in c]
     return intel.nvd_lookup(known)

@@ -1,0 +1,37 @@
+"""A deliberately weak web server for the stack test. Never run it anywhere else."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+PAGES = {
+    "/": ("text/html", '<html><title>Shop</title><a href="/search?q=shoes">Search</a></html>'),
+    "/.env": ("text/plain", "DB_HOST=db\nDB_PASSWORD=not-a-real-one\n"),
+    "/.git/HEAD": ("text/plain", "ref: refs/heads/main\n"),
+    "/.git/config": ("text/plain", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version, sys_version = "nginx/1.18.0", ""
+
+    def version_string(self):
+        return self.server_version
+
+    def do_GET(self):
+        u = urlsplit(self.path)
+        kind, body = PAGES.get(u.path, ("text/plain", ""))
+        if u.path == "/search":
+            kind, body = "text/html", f"<html>Results for {parse_qs(u.query).get('q', [''])[0]}</html>"
+        self.send_response(200 if body else 404)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body.encode())))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(body.encode())
+
+    do_HEAD = do_GET
+
+    def log_message(self, *_):
+        pass
+
+
+ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

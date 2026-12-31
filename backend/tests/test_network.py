@@ -53,5 +53,14 @@ def test_nmap_output():
       <port protocol="tcp" portid="6379"><state state="open"/></port>
       <port protocol="tcp" portid="80"><state state="closed"/></port></ports></host></nmaprun>'''
     out = network.parse_nmap(xml, {"1.2.3.4": "h.test"})
+    nginx = network.parse_nmap(xml.replace("openbsd:openssh:7.4", "igor_sysoev:nginx:1.18.0"), {})
+    assert nginx[0].cpe == "cpe:2.3:a:f5:nginx:1.18.0:*:*:*:*:*:*:*"  # the name NVD uses
     assert [(s.where, s.name) for s in out] == [("h.test:22", "ssh"), ("h.test:443", "https"), ("h.test:6379", "redis")]
     assert out[0].cpe == "cpe:2.3:a:openbsd:openssh:7.4:*:*:*:*:*:*:*"
+
+
+def test_redis_cves_are_looked_up_under_both_vendors(monkeypatch):
+    asked = []
+    monkeypatch.setattr(network.intel, "nvd_lookup", lambda known: asked.extend(known) or [])
+    network.cves([network.Service("h", "1.2.3.4", 6379, "redis", cpe="cpe:2.3:a:redis:redis:5.0.0:*:*:*:*:*:*:*")])
+    assert [c.split(":")[3] for _, c in asked] == ["redis", "redislabs"]

@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: pip install uv==0.13.7
       - run: uv sync --frozen
       - run: uv run ruff check .
@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - run: npm ci
       - run: npm run build
@@ -31,26 +31,24 @@ jobs:
   # The one place that proves the images build and the whole stack starts
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_FILE: docker-compose.yml:.github/stack-test/compose.yml
     steps:
-      - uses: actions/checkout@v4
-      - run: echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+      - uses: actions/checkout@v7
+      - run: |
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
+          echo "UNISEC_ALLOW_PRIVATE=1" >> .env
+          mkdir -p .github/stack-test/files
       - run: docker compose build
-      - run: docker compose up -d --wait --wait-timeout 180 web worker
+      - run: docker compose up -d --wait --wait-timeout 180 web worker target
       - run: curl --fail --silent --show-error http://127.0.0.1:3000/api/health
       - name: Every scanner runs inside the hardened worker
         run: >
           docker compose exec -T worker sh -ec
           'nmap --version; nuclei -version; gitleaks version; osv-scanner --version; semgrep --version; checkov --version;
           nuclei -duc -silent -tl -tags tech | grep -q yaml'
-      - name: A code scan finds the planted bug and Semgrep and Gitleaks take part
-        run: |
-          docker compose exec -T worker sh -ec '
-            mkdir -p /tmp/demo
-            printf "import os\nos.system(input())\n" > /tmp/demo/a.py
-            unisec asset-add code /tmp/demo --authorization "CI fixture made by this job"
-            unisec scan 1 --json' 2>&1 | tee scan.log
-          grep -q CWE-78 scan.log
-          grep -q "semgrep: ok" scan.log
-          grep -q "gitleaks: ok" scan.log
+      - name: Web, network, code and cloud scans through the API and the queue
+        run: python3 .github/stack-test/run.py
       - if: failure()
         run: docker compose logs

@@ -1,0 +1,20 @@
+# Test only: adds a deliberately weak web server and a directory to scan. Used by CI on top of docker-compose.yml.
+services:
+  api: &scan-root
+    environment: { UNISEC_SCAN_ROOT: /scan }
+    volumes: ["./.github/stack-test/files:/scan:ro"]
+  worker: *scan-root
+
+  target:
+    image: unisec-backend
+    command: ["python", "/target.py"]
+    read_only: true
+    cap_drop: [ALL]
+    volumes: ["./.github/stack-test/target.py:/target.py:ro"]
+    networks: [front, scan] # the API checks the name when the asset is registered, the worker when it scans
+    depends_on: { api: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 3)"]
+      interval: 3s
+      timeout: 5s
+      start_period: 5s

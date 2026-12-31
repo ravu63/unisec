@@ -71,8 +71,8 @@ uv run ruff check .
 ```
 
 Tests use local fixtures only and contact no external host. Each scanner has its own test file. The tests that run the
-real Semgrep and Checkov are skipped when those tools are not installed. CI also builds the images, starts the stack and
-runs a scan in it.
+real Semgrep and Checkov are skipped when those tools are not installed. CI also builds the images, starts the
+stack and runs web, network, code and cloud scans in it against weak test targets (`.github/stack-test`).
 
 ## Documentation
 

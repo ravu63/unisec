@@ -1,0 +1,99 @@
+"""Starts every kind of scan through the dashboard's address, so the API, the queue and the worker all take part.
+
+Standard library only. Runs on the CI machine, next to the stack from docker-compose.yml and compose.yml.
+"""
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BASE = "http://127.0.0.1:3000/api"
+LIMIT = 35 * 60
+FILES = Path(__file__).parent / "files"
+NOTE = "Test target started by this job"
+
+# Written here and not stored in the repository, so that nobody's scanner reports them there.
+FIXTURES = {
+    "code/app.py": "import os\nfrom flask import request\n\ndef ping():\n    os.system('ping ' + request.args['host'])\n\ndef show():\n    return open(request.args['file']).read()\n",
+    "code/settings.py": f'aws_key = "AKIA{"Q3EGRV7TNBXWZ2LM"}"\n',
+    "code/requirements.txt": "jinja2==2.10\n",
+    "infra/main.tf": 'resource "aws_security_group" "web" {\n  ingress {\n    from_port   = 22\n    to_port     = 22\n'
+                     '    protocol    = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n',
+    "infra/Dockerfile": "FROM python:latest\nCMD [\"python\"]\n",
+    "infra/pod.yaml": "apiVersion: v1\nkind: Pod\nmetadata: {name: bad}\nspec:\n  containers:\n    - name: bad\n"
+                      "      image: nginx\n      securityContext: {privileged: true}\n",
+}
+
+# kind, target, ports, checks that must end as "ok", rules that must be found (a prefix is enough)
+SCANS = [
+    ("web", "http://target:8080/", None, {"headers", "exposed-files", "input-handling", "nuclei"},
+     {"web.exposed", "web.xss.reflected", "nuclei.git-config"}),
+    ("network", "target", "8080", {"ports", "exposure", "cve"}, {"network.port.open", "cve.CVE-2021-23017"}),
+    ("network", "redis", "6379", {"ports", "exposure", "configuration"}, {"network.noauth.redis"}),
+    ("code", "/scan/code", None, {"code-patterns", "secrets", "dependencies", "semgrep", "gitleaks"},
+     {"code.py.shell", "dependency.GHSA", "semgrep.python-request-to-path"}),
+    ("cloud", "/scan/infra", None, {"terraform", "docker", "kubernetes", "checkov"},
+     {"cloud.tf.ingress", "cloud.k8s.privileged", "checkov."}),
+]
+session = ""
+
+
+def call(path, body=None):
+    global session
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(BASE + path, data, {"Content-Type": "application/json", "Cookie": session})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            # by hand: cookie jars rightly refuse to return a Secure cookie over plain HTTP
+            session = (r.headers.get("Set-Cookie") or session).split(";")[0]
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"{path}: HTTP {e.code} {e.read().decode()[:300]}")
+    return json.loads(raw) if raw.startswith((b"{", b"[")) else raw
+
+
+def main():
+    for name, text in FIXTURES.items():
+        (FILES / name).parent.mkdir(parents=True, exist_ok=True)
+        (FILES / name).write_text(text)
+    password = secrets.token_urlsafe(24)
+    subprocess.run(["docker", "compose", "exec", "-T", "-e", "UNISEC_NEW_PASSWORD", "api", "unisec", "user-add", "ci",
+                    "--role", "admin"], check=True, env=os.environ | {"UNISEC_NEW_PASSWORD": password})
+    call("/login", {"username": "ci", "password": password})
+
+    ids = {}
+    for scan in SCANS:
+        kind, target, ports, *_ = scan
+        asset = call("/assets", {"kind": kind, "target": target, "ports": ports, "authorization": NOTE})
+        ids[call("/scans", {"asset_id": asset["id"]})["id"]] = scan
+
+    problems, start = [], time.time()
+    while ids and time.time() - start < LIMIT:
+        for i in list(ids):
+            s = call(f"/scans/{i}")
+            if s["status"] in ("queued", "running"):
+                continue
+            kind, target, _, need, rules = ids.pop(i)
+            found = {f["rule_id"] for f in call(f"/findings?scan_id={i}&limit=200")["items"]}
+            print(f"\n{kind} {target}: {s['status']} after {time.time() - start:.0f} s, {s['finding_count']} findings")
+            for name, result in s["checks"].items():
+                print(f"  {name}: {result}")
+            print("  " + ", ".join(sorted(found)), flush=True)
+            problems += [f"{kind} {target}: {c} ended as {s['checks'].get(c)}" for c in sorted(need) if s["checks"].get(c) != "ok"]
+            problems += [f"{kind} {target}: no finding {r}" for r in sorted(rules) if not any(f.startswith(r) for f in found)]
+        time.sleep(5)
+    problems += [f"scan {i} of {s[1]} did not finish" for i, s in ids.items()]
+
+    if not call("/report?fmt=pdf").startswith(b"%PDF"):
+        problems.append("the PDF report is not a PDF")
+    if problems:
+        sys.exit("\nFAILED\n" + "\n".join(problems))
+    print("\nAll scans went through the API and the queue and found what they should.")
+
+
+main()
