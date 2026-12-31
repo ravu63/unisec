@@ -9,7 +9,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 from urllib.parse import quote
 
-from . import engine, targets, tools
+from . import advice, engine, targets, tools
 from .scanners import code
 from .schema import SEVERITIES, Finding
 
@@ -135,15 +135,32 @@ def _md(s: str) -> str:
     return re.sub(r"([\\`*_{}\[\]()#+!|~@-])", r"\\\1", html.escape(" ".join(s.split()), quote=False))
 
 
+def _notes(found: list[Finding]) -> list[Finding]:
+    """One entry for each outdated package instead of one for each of its vulnerabilities. Keeps the order."""
+    packages: dict[tuple, list[Finding]] = {}
+    for f in found:
+        if f.rule_id.startswith("dependency.") and "==" in f.evidence:
+            packages.setdefault((f.location, f.evidence), []).append(f)
+    out = []
+    for f in found:
+        same = packages.pop((f.location, f.evidence), None) if f.rule_id.startswith("dependency.") else None
+        if same and len(same) > 1:
+            title, fix = advice.upgrade_text(f.evidence, same)
+            out.append(f.model_copy(update={"title": title, "remediation": fix}))
+        elif same or not f.rule_id.startswith("dependency.") or "==" not in f.evidence:
+            out.append(f)
+    return out
+
+
 def summary(r: Result, compared: bool, limit: int = 50) -> str:
-    n = len(r.new)
+    n, notes = len(r.new), _notes(r.new)
     word = ("new problem" if compared else "problem") + "s" * (n != 1)
     out = [f"## unisec: {n or 'no'} {word}", ""]
     if n:
         out += ["| Severity | Problem | Where | What to do |", "|---|---|---|---|"]
-        out += [f"| {f.severity} | {_md(f.title[:200])} | {_md(f.location[:200])} | {_md(f.remediation[:300])} |" for f in r.new[:limit]]
-        if n > limit:
-            out += ["", f"And {n - limit} more."]
+        out += [f"| {f.severity} | {_md(f.title[:200])} | {_md(f.location[:200])} | {_md(f.remediation[:300])} |" for f in notes[:limit]]
+        if len(notes) > limit:
+            out += ["", f"And {len(notes) - limit} more."]
     if compared:
         out += ["", f"{len(r.everything) - n} problems were there before this change and are not listed."]
     if r.problems:
@@ -156,7 +173,7 @@ def annotations(new: list[Finding], limit: int = 10) -> str:
     data = lambda s: s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     prop = lambda s: data(s).replace(":", "%3A").replace(",", "%2C")
     out = []
-    for f in new[:limit]:
+    for f in _notes(new)[:limit]:
         path, line = place(f)
         out.append(f"::{LEVEL.get(f.severity, 'notice')} file={prop(path)},line={line},title={prop(f'unisec: {f.severity}')}::"
                    f"{data(f'{f.title}. {f.remediation}'[:1000])}")

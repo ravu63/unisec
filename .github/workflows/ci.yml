@@ -43,16 +43,16 @@ jobs:
           printf 'import pickle\npickle.loads(x)\n' > 'new file.py' && printf 'jinja2==2.10\n' > requirements.txt
           git add -A && git commit -q -m new
       - { uses: ./, id: bad, continue-on-error: true, with: { path: sample, base: main, security-tab: "false" } }
-      - { uses: ./, id: tolerated, with: { path: sample, base: main, security-tab: "false", fail-on: none } }
       - { uses: ./, id: excluded, with: { path: sample, base: main, security-tab: "false", exclude: "new*\nrequirements.txt" } }
       - run: |
           test "$BAD" = failure
           test "$NEW" -ge 2
           test "$NONE" = 0
-          grep -q '"new%20file.py"' "$SARIF" || grep -q '"old.py"' "$SARIF"
+          grep -q '"old.py"' "$SARIF" # the Security tab gets old problems too
+          ! grep -q 'new%20file.py' "$SARIF"
         env:
           BAD: ${{ steps.bad.outcome }}
-          NEW: ${{ steps.tolerated.outputs.new }}
+          NEW: ${{ steps.bad.outputs.new }}
           NONE: ${{ steps.excluded.outputs.new }}
           SARIF: ${{ steps.excluded.outputs.sarif }}
 

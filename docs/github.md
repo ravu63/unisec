@@ -10,7 +10,7 @@
 | Pull request from a fork | The same | Not filled: a fork may not write there | At `fail-on` or worse |
 | Push and others | - | Everything | Only if a check could not run |
 
-The first ten new problems appear next to the changed lines. All are in the summary of the run.
+The first ten new problems appear next to the changed lines, with one note for each outdated package. All are in the summary of the run.
 
 **What counts as new**
 

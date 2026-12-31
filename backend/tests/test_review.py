@@ -137,3 +137,17 @@ def test_file_names_cannot_give_orders_to_github():
     assert "<img" not in text
     assert "[a](" not in text
     assert len([x for x in text.splitlines() if x.startswith("| high")]) == 1
+
+
+def test_one_note_for_each_package():
+    def vuln(n, fixed, name="jinja2"):
+        return Finding(rule_id=f"dependency.{n}", title=f"{name} 2.10: bad {n}", severity="high", description="d", location="r.txt",
+                       evidence=f"{name}==2.10", remediation=f"Upgrade {name}. Fixed in: {fixed}.")
+    found = [vuln(1, "2.11.3"), vuln(2, "3.1.6"), vuln(3, "9", "other"), Finding(rule_id="x", title="SQL", severity="low", description="d", location="a:1")]
+    lines = review.annotations(found).splitlines()
+    assert len(lines) == 3
+    assert "jinja2 2.10: 2 known vulnerabilities. Upgrade to 3.1.6 or newer." in lines[0]
+    assert "other 2.10: bad 3. Upgrade other" in lines[1]
+    text = review.summary(review.Result(found, found), True)
+    assert "4 new problems" in text
+    assert text.count("| high |") == 2

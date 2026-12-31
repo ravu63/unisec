@@ -125,7 +125,7 @@ def _packages(path: str, fs: list[FindingRow]) -> dict:
     lines, big, stuck = [], [], []
     for package, found in sorted(by_package.items(), key=lambda x: x[0].lower()):
         name, _, now = package.rpartition("==")
-        fixes = [re.findall(r"[^\s,]+", m[1].rstrip(".")) if (m := re.search(r"Fixed in: (.+)$", f.remediation)) else [] for f in found]
+        fixes = _fixes(found)
         target = safe_version(now, [x for x in fixes if x])
         if not all(fixes) or not target:
             stuck.append(package)
@@ -143,6 +143,18 @@ def _packages(path: str, fs: list[FindingRow]) -> dict:
     if stuck:
         text += f"No fixed version is known for every problem of {', '.join(stuck)}: watch for a new release or replace it."
     return _step(f"Upgrade the packages in {path}", text.strip(), fs, code=[{"name": path, "content": "\n".join(lines)}] if lines else [])
+
+
+def _fixes(found) -> list[list[str]]:
+    return [re.findall(r"[^\s,]+", m[1].rstrip(".")) if (m := re.search(r"Fixed in: (.+)$", f.remediation)) else [] for f in found]
+
+
+def upgrade_text(package: str, found) -> tuple[str, str]:
+    """(problem, what to do) for all vulnerabilities of "name==version"."""
+    name, _, now = package.rpartition("==")
+    fixes = _fixes(found)
+    target = safe_version(now, fixes) if all(fixes) else None
+    return f"{name} {now}: {_known(found)}", f"Upgrade to {target} or newer." if target else "Not all have a fixed version: look for a replacement."
 
 
 def _branch(v: Version) -> tuple[int, ...]:
