@@ -56,6 +56,7 @@ elsewhere if you need proof against that.
 ## Data
 
 - Secrets found in code are stored in redacted form. Contents of exposed files are not stored.
+- Git runs programs named in a repository's settings. The history check never loads those settings.
 - Repositories are cloned to a temporary directory and removed after the scan.
 - Keys come from the environment. They are never stored in the database and never passed to external scanners.
 - Package names and versions go to OSV, and detected service versions go to NVD. `UNISEC_OFFLINE=1` stops both.

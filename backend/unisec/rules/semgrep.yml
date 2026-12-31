@@ -64,3 +64,43 @@ rules:
     mode: taint
     pattern-sources: [{pattern: '$R.URL.Query()'}, {pattern: '$R.FormValue(...)'}]
     pattern-sinks: [{pattern: 'exec.Command(...)'}]
+  - id: python-secret-in-flask-session
+    languages: [python]
+    severity: ERROR
+    message: Flask signs its session cookie but does not encrypt it, so the visitor can read this value.
+    metadata: {title: Secret stored in a cookie that the visitor can read, cwe: CWE-315, fix: Keep the value on the server and store only a random reference in the session.}
+    patterns:
+      - pattern: 'flask.session[$K] = $V'
+      - metavariable-regex: {metavariable: $K, regex: '(?i).*(otp|passw|secret|captcha|pin_?code).*'}
+  - id: python-flask-change-without-login
+    languages: [python]
+    severity: WARNING
+    message: This route changes or deletes stored data and has no @login_required, although the application uses logins. If it is meant to be public, mark this as a false positive.
+    metadata: {title: Data can be changed without a login, cwe: CWE-306, fix: Add @login_required and check that the user may change this record.}
+    patterns:
+      - pattern-inside: |
+          from flask_login import $X
+          ...
+      - pattern-either:
+          - pattern: |
+              @$APP.route(...)
+              def $F(...):
+                  ...
+                  $DB.session.delete(...)
+                  ...
+          - pattern: |
+              @$APP.route(...)
+              def $F(...):
+                  ...
+                  $Q.update(...)
+                  ...
+          - pattern: |
+              @$APP.route(...)
+              def $F(...):
+                  ...
+                  $R = $Q.update(...)
+                  ...
+      - pattern-not: |
+          @login_required
+          def $F(...):
+              ...

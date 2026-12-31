@@ -31,10 +31,13 @@ PATTERNS = [
      "SQL built from strings", "CWE-89", "high", "Pass values as query parameters."),
     ("py.tls", "python", r"verify\s*=\s*False|_create_unverified_context", "TLS verification disabled", "CWE-295", "high",
      "Remove the option, or trust a specific CA certificate."),
-    ("py.debug", "python", r"\.run\(.*debug\s*=\s*True", "Debug server enabled", "CWE-489", "medium",
+    ("py.debug", "python", r"\.run\(.*debug\s*=\s*True|\bapp\.debug\s*=\s*True|^DEBUG\s*=\s*True|\[['\"]DEBUG['\"]\]\s*=\s*True",
+     "Debug mode enabled", "CWE-489", "medium",
      "Turn debug mode off outside development."),
     ("py.hash", "python", r"hashlib\.(?:md5|sha1)\((?!.*usedforsecurity\s*=\s*False)", "Weak hash function", "CWE-328", "low",
      "Use SHA-256, or a password hash such as scrypt for passwords."),
+    ("py.random", "python", r"(?i)\w*(?:otp|token|passw|secret)\w*['\"]?\]?\s*=(?!=).*\brandom\.(?:randint|random|choices?|sample|randrange)\(",
+     "Predictable random value used as a secret", "CWE-330", "medium", "Use the secrets module, for example secrets.randbelow."),
     ("py.tmp", "python", r"tempfile\.mktemp\(", "Unsafe temporary file", "CWE-377", "medium", "Use NamedTemporaryFile."),
     ("js.eval", "javascript", r"(?<![\w.])eval\(|new Function\(", "Dynamic code execution", "CWE-95", "high",
      "Use JSON.parse or explicit logic."),
@@ -79,11 +82,16 @@ SECRETS = [(n, re.compile(rx)) for n, rx in (
     ("Stripe key", r"\b([rs]k_live_[A-Za-z0-9]{16,})"),
     ("Google API key", r"\b(AIza[0-9A-Za-z_-]{35})"),
     ("AI provider key", r"\b(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,})"),
-    ("Password in URL", r"\b[a-z][a-z0-9+.-]*://[^\s:/@'\"]+:([^\s@/'\"${}<>]{4,})@"),
+    ("Azure storage key", r"AccountKey=([A-Za-z0-9+/]{80,}={0,2})"),
+    ("Service key", r"\bKEY\s*=\s*['\"]([0-9a-f]{32}|[A-Za-z0-9+/]{43,}={0,2})['\"]"),
+    ("Signing key", r"(?:SECRET_KEY['\"]?\]?\s*=\s*|(?:Serializer|Signer)\(\s*)['\"]([^'\"]{4,})['\"]"),
+    ("Password in URL", r"\b[a-z][a-z0-9+.-]*://[^\s:/@'\"]+:([^\s@/'\"${}<>]{4,})@(?!localhost|127\.0\.0\.1|host\b|[\w.-]*example\.)"),
 )]
-ASSIGNED = re.compile(r"(?i)(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|credential)\w*['\"]?\s*[:=]\s*"
+ASSIGNED = re.compile(r"(?i)(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|credential)\w*['\"]?\]?\s*[:=]\s*"
                       r"(?:['\"]([^'\"\s]{8,})['\"]|([^\s'\"#;,(){}\[\]]{12,})\s*$)")
-PLACEHOLDER = re.compile(r"(?i)example|change.?me|placeholder|your[_-]|xxx|dummy|<.*>|\$\{|\{\{|process\.env|os\.environ|getenv")
+# "next_token", and settings.db_password without quotes: names, not values
+NAME = re.compile(r"[A-Za-z]+(?:_[A-Za-z]+)+|[A-Za-z_]\w*(?:\.\w+)+")
+PLACEHOLDER = re.compile(r"(?i)example|change.?me|placeholder|your[ _-]|xxx|dummy|<.*>|\$\{|\{\{|process\.env|os\.environ|getenv")
 
 
 def _entropy(s: str) -> float:
@@ -91,12 +99,13 @@ def _entropy(s: str) -> float:
 
 
 def secrets_in(line: str) -> list[tuple[str, str]]:
-    hits = [(name, m[1]) for name, rx in SECRETS for m in rx.finditer(line)]
+    hits = [(name, m[1]) for name, rx in SECRETS for m in rx.finditer(line)
+            if name != "Signing key" or not PLACEHOLDER.search(m[1])]
     if not hits:
         for m in ASSIGNED.finditer(line):
             value = m[1] or m[2]
             # unquoted values (.env, YAML) need more proof, or ordinary code would match
-            if not PLACEHOLDER.search(value) and _entropy(value) >= (3.0 if m[1] else 3.5) and (m[1] or re.search(r"\d", value)):
+            if not PLACEHOLDER.search(value) and not NAME.fullmatch(value) and _entropy(value) >= (3.0 if m[1] else 3.5) and (m[1] or re.search(r"\d", value)):
                 hits.append(("Hard-coded credential", value))
     return hits
 
@@ -116,10 +125,11 @@ def line_key(lines: list[str], n: int) -> str:
 
 @contextlib.contextmanager
 def checks(target: str, _ports: str | None = None):
-    with tools.checkout(target) as root:
+    with tools.checkout(target, history=True) as root:
         yield {
             "code-patterns": lambda: patterns(root),
             "secrets": lambda: secrets(root),
+            "history": lambda: history(root),
             "dependencies": lambda: dependencies(root),
             "semgrep": lambda: semgrep(root),
             "gitleaks": lambda: gitleaks(root),
@@ -159,6 +169,64 @@ def secrets(root: Path) -> Iterator[Finding]:
             if len(line) <= 2000:
                 for name, _ in secrets_in(line)[:1]:
                     yield secret_finding(name, path, n, redact(line))
+
+
+# --- Git history ----------------------------------------------------------------------------------------------
+
+DATA_FILE = re.compile(r"(?i)\.(?:db|sqlite3?|mdb|kdbx|dump)$")
+
+
+def history(root: Path) -> Iterator[Finding]:
+    """Secrets and databases in any commit of any branch. What the files contain today is left to the other checks."""
+    current = {value for path, text in tools.files(root) for line in text.splitlines() if len(line) <= 2000
+               for _, value in secrets_in(line)}
+    leaks: dict[tuple[str, str, str], dict] = {}
+    data: dict[str, dict] = {}
+    commit = path = ""
+    header = False
+    # newest commit first; shortcut: secrets that exist only in the resolution of a merge conflict are missed
+    for line in tools.git_log(root):
+        if line.startswith("commit "):
+            commit, header = line[7:], False
+        elif line.startswith("diff --git "):
+            path, header = "", True
+        elif header:
+            if m := re.match(r"\+\+\+ b/(.+?)\t?$|Binary files .+ and b/(.+) differ$", line):
+                path = m[1] or m[2]
+                if DATA_FILE.search(path) and Path(path).name.lower() != "thumbs.db":
+                    seen = data.setdefault(path, {"last": commit, "n": 0})
+                    seen["first"], seen["n"] = commit, seen["n"] + 1
+            header = not line.startswith("@@")
+        elif line.startswith("+") and len(line) <= 2000 and Path(path).name not in LOCKFILES \
+                and not tools.SKIP_DIRS & set(Path(path).parts):
+            for name, value in secrets_in(line[1:])[:1]:
+                if value not in current:
+                    seen = leaks.setdefault((name, path, redact(line[1:])), {"last": commit, "values": set()})
+                    seen["first"] = commit
+                    seen["values"].add(value)
+    for (name, path, shown), seen in leaks.items():
+        n = len(seen["values"])
+        yield Finding(
+            rule_id="history.secret", title=f"{name} in Git history", severity="high", cwe="CWE-798",
+            location=f"{path} (commit {seen['first'].split()[0]})", dedup_key=f"history|{name}|{path}|{shown}",
+            evidence=f"{shown} ({n} different value{'s' * (n > 1)}, {_span(seen)})",
+            description="The current files no longer contain this credential, but everyone who can read the repository "
+                        "can still read it in an older commit.",
+            remediation="Revoke the credential first: assume it was copied. Then remove it from the history, for example "
+                        "with git filter-repo, and force-push all branches.")
+    for path, seen in data.items():
+        yield Finding(
+            rule_id="history.data-file", title="Database file in Git history", severity="medium", cwe="CWE-540",
+            location=path, evidence=f"{seen['n']} versions, {_span(seen)}", dedup_key=f"history|data|{path}",
+            description="Every committed version of this file can be downloaded, including rows that were deleted later. "
+                        "It may hold personal data or password hashes.",
+            remediation="Check what it contains. Add it to .gitignore and remove it from the history, for example with "
+                        "git filter-repo.")
+
+
+def _span(seen: dict) -> str:
+    first, last = seen["first"].split()[-1], seen["last"].split()[-1]
+    return f"committed {first}" if first == last else f"committed {first} to {last}"
 
 
 # --- dependencies ---------------------------------------------------------------------------------------------

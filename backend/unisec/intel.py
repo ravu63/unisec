@@ -2,6 +2,7 @@
 
 Only package names/versions and service names/versions leave the machine. UNISEC_OFFLINE=1 stops that too.
 """
+import re
 import time
 
 import httpx
@@ -38,6 +39,10 @@ def osv_finding(v: dict, name: str, version: str, where: str) -> Finding:
     word = str(extra.get("severity", "")).upper()
     ids = [v["id"], *v.get("aliases", [])]
     cve = next((i for i in ids if i.startswith("CVE-")), None)
+    # Two databases may describe one problem of a bundled library without linking each other: "bundles X, CVE-..."
+    named = set(re.findall(r"CVE-\d{4}-\d+", " ".join([*v.get("related", []), v.get("summary") or ""])))
+    if not cve and len(named) == 1:
+        cve = named.pop()
     fixed = sorted({e["fixed"] for a in v.get("affected", []) if a.get("package", {}).get("name", "").lower() == name.lower()
                     for r in a.get("ranges", []) if r.get("type") != "GIT" for e in r.get("events", []) if "fixed" in e})
     return Finding(

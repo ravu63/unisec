@@ -45,12 +45,14 @@ that version, so confirm these findings against the installed package.
 
 ## Code (`scanners/code.py`)
 
-Target: a directory or an `https://` git URL (public repositories; the latest commit only).
+Target: a directory or an `https://` git URL (public repositories). A repository that takes more than five minutes to
+download is scanned without its history.
 
 | Check | Looks for |
 |---|---|
 | `code-patterns` | Injection, unsafe deserialisation, disabled TLS checks, weak hashes and more, in Python, JavaScript/TypeScript, Java and Go |
 | `secrets` | Keys, tokens, private keys, passwords in assignments and URLs |
+| `history` | Secrets that were removed from the files but are still in a Git commit of any branch, and committed databases |
 | `dependencies` | Known vulnerabilities in exact versions |
 | `semgrep` | Request data that reaches a command, SQL query, file path or page. Rules: `rules/semgrep.yml` |
 | `gitleaks` | More kinds of secrets |
@@ -59,8 +61,11 @@ The built-in dependency check reads `requirements*.txt`, `poetry.lock`, `uv.lock
 `pom.xml`. OSV-Scanner reads more formats. A file that could not be read is reported as "not checked".
 
 Limits: `code-patterns` works line by line, so it misses problems spread over lines and can report safe code. Files over
-1 MB, binary files, and folders such as `node_modules` and `vendor` are skipped by the built-in checks. Git history is
-not searched. For wider coverage, set `UNISEC_SEMGREP_CONFIG=p/default` after reading the licence of those rules.
+1 MB, binary files, and folders such as `node_modules` and `vendor` are skipped by the built-in checks. `history` needs the
+top directory of the repository, and misses secrets added only while resolving a merge conflict. For wider coverage, set
+`UNISEC_SEMGREP_CONFIG=p/default` after reading the licence of those rules.
+
+No check understands an application's logic, such as a password reset that forgets to verify a code. Review that by hand.
 
 ## Cloud (`scanners/cloud.py`)
 

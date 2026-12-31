@@ -35,8 +35,8 @@ SCANS = [
      {"web.exposed", "web.xss.reflected", "nuclei.git-config"}),
     ("network", "target", "8080", {"ports", "exposure", "cve"}, {"network.port.open", "cve.CVE-2021-23017"}),
     ("network", "redis", "6379", {"ports", "exposure", "configuration"}, {"network.noauth.redis"}),
-    ("code", "/scan/code", None, {"code-patterns", "secrets", "dependencies", "semgrep", "gitleaks"},
-     {"code.py.shell", "dependency.GHSA", "semgrep.python-request-to-path"}),
+    ("code", "/scan/code", None, {"code-patterns", "secrets", "history", "dependencies", "semgrep", "gitleaks"},
+     {"code.py.shell", "dependency.GHSA", "semgrep.python-request-to-path", "history.secret"}),
     ("cloud", "/scan/infra", None, {"terraform", "docker", "kubernetes", "checkov"},
      {"cloud.tf.ingress", "cloud.k8s.privileged", "checkov."}),
 ]
@@ -61,6 +61,14 @@ def main():
     for name, text in FIXTURES.items():
         (FILES / name).parent.mkdir(parents=True, exist_ok=True)
         (FILES / name).write_text(text)
+    # a credential that was committed and then removed
+    code = FILES / "code"
+    git = ["git", "-C", str(code), "-c", "user.name=ci", "-c", "user.email=ci@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    for text in ("db_password = 'k9!vQ2x-removed'\n", "db_password = None\n"):
+        (code / "old.py").write_text(text)
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
     password = secrets.token_urlsafe(24)
     subprocess.run(["docker", "compose", "exec", "-T", "-e", "UNISEC_NEW_PASSWORD", "api", "unisec", "user-add", "ci",
                     "--role", "admin"], check=True, env=os.environ | {"UNISEC_NEW_PASSWORD": password})
