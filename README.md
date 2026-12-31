@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/scans-web%2C%20network%2C%20code%2C%20cloud-0F4C55?style=flat-square" alt="Scans web, network, code and cloud">
   <img src="https://img.shields.io/badge/works%20with-6%20open--source%20scanners-0F4C55?style=flat-square" alt="Works with 6 open-source scanners">
   <img src="https://img.shields.io/badge/python-3.12%2B-0F4C55?style=flat-square" alt="Python 3.12 or newer">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0F4C55?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -170,7 +171,7 @@ Tests: `uv run pytest` in `backend`. They contact no outside host. The full stac
 
 ## License
 
-Not chosen yet. Until there is one, you may read the code but not use or share it.
+[MIT](LICENSE). Use it, change it, share it; keep the copyright notice.
 
 The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
 
