@@ -431,11 +431,13 @@ def pages(site: Site) -> list[Finding]:
         more = f" and {len(where) - 5} more" if len(where) > 5 else ""
         f.evidence = f"{f.evidence}\nSeen on {', '.join(where[:5])}{more}".strip()[:1000]
         out.append(f)
-    paths = list(dict.fromkeys(urlsplit(r.url).path for r in site.pages))
+    there = [r for r in site.pages if r.status < 400]
+    paths = list(dict.fromkeys(urlsplit(r.url).path for r in there))
+    dead = f" {len(site.pages) - len(there)} more gave an error, such as a link that leads nowhere." if len(there) < len(site.pages) else ""
     left = f" Left alone, because the address looks as if it changes something: {', '.join(sorted(site.risky)[:10])}." if site.risky else ""
     out.append(Finding(rule_id="web.pages", title="Pages opened", severity="info", location=_origin(home.url),
-                       description=f"The scan opened {len(site.pages)} addresses: {', '.join(paths[:50])}"
-                                   f"{' and others' if len(paths) > 50 else ''}.{left}"[:4000],
+                       description=f"The scan opened {len(there)} addresses: {', '.join(paths[:50])}"
+                                   f"{' and others' if len(paths) > 50 else ''}.{dead}{left}"[:4000],
                        remediation="Check that nothing important is missing. Pages behind a login, and links that only "
                                    "JavaScript creates, are not found."))
     return _finish(site.missing, out)

@@ -69,14 +69,14 @@ def links(*to):
 
 
 def test_finds_what_the_start_page_does_not_show(start):
-    s = start({"/": links("/a"), "/a": links("b?x=1"), "/b": links("/login", "/c?q=1"), "/c": echo,
+    s = start({"/": links("/a"), "/a": links("b?x=1"), "/b": links("/login", "/c?q=1", "/gone"), "/c": echo,
                "/login": ("<form>", {"Set-Cookie": "session=topsecret", "Content-Security-Policy": ""})})
     found, checks = engine.run_checks("web", s.url)
     by = {f.rule_id: f for f in found}
     assert by["web.xss.reflected"].location.endswith("/c?q=")
     assert by["web.header.csp"].evidence == by["web.header.clickjacking"].evidence == "Seen on /login"
     assert "Seen on /login" in by["web.cookie.flags"].evidence
-    assert "/a, /b, /login, /c" in by["web.pages"].description
+    assert "opened 5 addresses: /, /a, /b, /login, /c. 1 more gave an error" in by["web.pages"].description
     assert "topsecret" not in str(found)
     assert checks["pages"] == checks["input-handling"] == "ok"
 
