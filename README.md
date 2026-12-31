@@ -67,7 +67,7 @@ And one for the to-do list: a sample project with seven old packages had 124 kno
 
 | | Its own checks, nothing to install | Joins in when installed |
 |---|---|---|
-| **Web** | headers, cookies, TLS, exposed files, CORS, injected input, redirects | Nuclei |
+| **Web** | headers, cookies, TLS, exposed files, CORS, injected input, redirects, APIs that forget to ask for a login | Nuclei |
 | **Network** | open ports, clear-text services, databases without a login, CVEs by version | Nmap |
 | **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages | Semgrep, Gitleaks, OSV-Scanner |
 | **Cloud** | Terraform, Docker, Kubernetes, a live AWS account (read-only) | Checkov |

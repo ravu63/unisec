@@ -1,57 +1,12 @@
 """Following links: far enough to find what is hidden, never to a place that was not authorised."""
-import http.server
-
-import pytest
-from conftest import serve
 from sqlalchemy import select
 
 from unisec import db, engine, service
 from unisec.scanners import web
 
-SAFE = {"Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
-
-
-class Pages(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.server.asked.append(self.path)
-        body = self.server.pages.get(self.path.split("?")[0], 404)
-        status, headers = 200, {"Content-Type": "text/html"} | SAFE
-        if isinstance(body, tuple):
-            body, headers = body[0], headers | body[1]
-        if callable(body):
-            body = body(self.path)
-        if isinstance(body, int):
-            status, body = body, "error"
-        if "Location" in headers:
-            status = 302
-        self.send_response(status)
-        for k, v in headers.items():
-            if v:
-                self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body.encode())
-
-    def log_message(self, *a):
-        pass
-
 
 def echo(path):
     return web.unquote(web.unquote(path.partition("=")[2]).replace("+", " "))
-
-
-@pytest.fixture
-def start():
-    running = []
-
-    def run(pages, path="/"):
-        s = serve(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages))
-        s.pages, s.asked, s.url = pages, [], f"http://127.0.0.1:{s.server_address[1]}{path}"
-        running.append(s)
-        return s
-    yield run
-    for s in running:
-        s.shutdown()
-        s.server_close()
 
 
 def crawl(server):

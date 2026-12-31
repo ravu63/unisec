@@ -31,8 +31,8 @@ FIXTURES = {
 
 # kind, target, ports, checks that must end as "ok", rules that must be found (a prefix is enough)
 SCANS = [
-    ("web", "http://target:8080/", None, {"headers", "exposed-files", "pages", "input-handling", "nuclei"},
-     {"web.exposed", "web.xss.reflected", "web.cookie.flags", "nuclei.git-config"}),
+    ("web", "http://target:8080/", None, {"headers", "exposed-files", "pages", "input-handling", "api", "nuclei"},
+     {"web.exposed", "web.xss.reflected", "web.cookie.flags", "web.api.no-login", "nuclei.git-config"}),
     ("network", "target", "8080", {"ports", "exposure", "cve", "attack-data"},
      {"network.port.open", "cve.CVE-2021-23017"}),
     ("network", "redis", "6379", {"ports", "exposure", "configuration"}, {"network.noauth.redis"}),

@@ -44,7 +44,7 @@ class Client:
         self.url, self.ip = targets.web_url(url)
         self.host = urlsplit(url).hostname
 
-    def get(self, url: str, headers: dict | None = None) -> Response:
+    def get(self, url: str, headers: dict | None = None, limit: int = MAX_BODY) -> Response:
         u = urlsplit(url)
         if u.hostname != self.host or u.scheme not in ("http", "https"):
             raise targets.TargetError("Refusing to leave the authorised host")
@@ -59,7 +59,7 @@ class Client:
             conn.request("GET", path, headers={"Host": u.netloc, "User-Agent": UA, "Accept": "*/*",
                                                "Connection": "close"} | (headers or {}))
             r = conn.getresponse()
-            return Response(url, r.status, r.getheaders(), r.read(MAX_BODY).decode("utf-8", "replace"))
+            return Response(url, r.status, r.getheaders(), r.read(limit).decode("utf-8", "replace"))
         finally:
             conn.close()
 
@@ -85,6 +85,7 @@ def tls_context(verify: bool = True, only: ssl.TLSVersion | None = None) -> ssl.
 
 @contextlib.contextmanager
 def checks(target: str, _ports: str | None = None):
+    from . import api  # here, because it uses this module
     client = Client(target)
     home = lru_cache(maxsize=1)(lambda: client.follow(client.url))
     site = lru_cache(maxsize=1)(lambda: Site(client, home()))
@@ -97,6 +98,7 @@ def checks(target: str, _ports: str | None = None):
         "cors": lambda: cors(client, home().url),
         "pages": lambda: pages(site()),
         "input-handling": lambda: inputs(client, site()),
+        "api": lambda: api.check(client, site()),
         "nuclei": lambda: nuclei(client),
     }
 
@@ -323,7 +325,7 @@ def _links(r: Response) -> tuple[list[str], list[str]]:
 # GET should not change anything, but real applications break that rule. Short verbs count only as a whole word.
 RISKY = re.compile(r"log-?out|log-?off|sign-?out|delete|remove|destroy|drop|cancel|unsubscribe|reset|buy|pay|order|confirm|cart|checkout"
                    r"|(?:^|[/?&=._])(?:add|approve|reject|(?:de)?activate|enable|disable|publish|archive|purge|clear|revoke|install"
-                   r"|save|update|create|submit|send|run|exec|execute|start|stop|restart|vote|subscribe)(?:$|[/?&=._])", re.IGNORECASE)
+                   r"|save|update|create|submit|send|run|exec|execute|start|stop|restart|vote|subscribe|trigger|sync|flush|refresh|rotate|regenerate|invoke)(?:$|[/?&=._])", re.IGNORECASE)
 NOT_A_PAGE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|svg|ico|css|js|map|woff2?|ttf|pdf|zip|gz|tgz|7z|rar|exe|msi|dmg|iso|apk|mp[34]|webm"
                         r"|mov|avi|wav|docx?|xlsx?|pptx?|csv)$", re.IGNORECASE)
 MAX_PAGES = 100  # shortcut: fixed limits, make them a setting of the asset when somebody has a larger site
@@ -391,8 +393,8 @@ class Site:
         if failed:
             self.missing.append(f"{len(failed)} pages failed: {', '.join(failed[:3])}"[:200])
 
-    def allowed(self, link: str) -> str | None:
-        """The address in the form to request, or None if it must be left alone."""
+    def inside(self, link: str) -> str | None:
+        """The address in the form to request, or None if it is not part of the asset."""
         try:
             if _place(link) != _place(self.home.url):
                 return None
@@ -403,10 +405,16 @@ class Site:
         plain = unquote(unquote(path))  # twice: some servers decode twice
         if not plain.startswith(self.root) or ".." in plain.split("/") or "\\" in plain or NOT_A_PAGE.search(plain):
             return None
-        if RISKY.search(plain.removeprefix(self.root) + "?" + unquote(query)):
-            self.risky.add(path)
-            return None
         return urlunsplit((*urlsplit(self.home.url)[:2], path, query, ""))
+
+    def allowed(self, link: str) -> str | None:
+        """Like inside(), without the addresses that may change something."""
+        if url := self.inside(link):
+            u = urlsplit(url)
+            if RISKY.search(unquote(unquote(u.path)).removeprefix(self.root) + "?" + unquote(u.query)):
+                self.risky.add(u.path)
+                return None
+        return url
 
 
 def _finish(missing: list[str], out: list[Finding]) -> list[Finding]:
@@ -436,7 +444,7 @@ def pages(site: Site) -> list[Finding]:
     dead = f" {len(site.pages) - len(there)} more gave an error, such as a link that leads nowhere." if len(there) < len(site.pages) else ""
     left = f" Left alone, because the address looks as if it changes something: {', '.join(sorted(site.risky)[:10])}." if site.risky else ""
     out.append(Finding(rule_id="web.pages", title="Pages opened", severity="info", location=_origin(home.url),
-                       description=f"The scan opened {len(there)} addresses: {', '.join(paths[:50])}"
+                       description=f"The scan opened {len(there)} addresses{': ' if paths else ''}{', '.join(paths[:50])}"
                                    f"{' and others' if len(paths) > 50 else ''}.{dead}{left}"[:4000],
                        remediation="Check that nothing important is missing. Pages behind a login, and links that only "
                                    "JavaScript creates, are not found."))

@@ -18,6 +18,7 @@ Target: an `http://` or `https://` URL.
 | `exposed-files` | `.git`, `.env`, backups, debug pages and similar, confirmed by their content |
 | `cors` | Any origin accepted |
 | `input-handling` | Input returned without encoding, database errors caused by a quote, open redirects |
+| `api` | API addresses that answer without the login they should ask for, secret or personal fields open to anyone, program details in errors, database errors caused by a quote |
 | `nuclei` | Known vulnerabilities and exposed files, from the Nuclei templates that only read |
 
 **Following links.** `pages` and `input-handling` follow the links of a site, starting at the target:
@@ -34,6 +35,20 @@ Target: an `http://` or `https://` URL.
 Not found: pages behind a login, links that only JavaScript creates, pages that nothing links to, and flaws in forms on other
 pages. `cors`, `technology` and `nuclei` look at the start page. On a site with more than 100 pages these two checks always end
 as `partial`, so close a repaired problem by hand there.
+
+**APIs.** `api` needs the API's own description: OpenAPI 3 or Swagger 2, as JSON or YAML. It looks in the usual places, such
+as `/openapi.json`, and at links to one. If yours is elsewhere, register its address as the target.
+
+- It sends only the `GET` requests from the description, at most 60 addresses and 40 parameters, five per second. Values
+  come from the examples in the description, or are simple ones such as `1`.
+- It never logs in. An address that should ask for a login, by the description, and answers with content is reported.
+  If the description says nothing about logins, only secret and personal fields are reported, recognised by their names.
+  The finding "API addresses checked" lists every address that answered.
+- Findings name fields, never their content. The answers are not stored.
+- Addresses that look as if they change something, such as `/orders/1/cancel`, or that need a special header are left alone.
+- An API on another host or port, or above the directory of the target, is not asked. Register it as an asset of its own.
+
+Not tested: whether one user can read the data of another, requests that change data, and GraphQL.
 
 **Nuclei takes time and is visible.** It sends about 8,000 requests, at most 25 per second: at least five minutes, and up to
 an hour on a slow site. After an hour it is stopped and the check ends as `error`. Only about half of the matching

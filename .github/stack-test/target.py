@@ -6,6 +6,8 @@ PAGES = {
     "/": ("text/html", '<html><title>Shop</title><a href="/search?q=shoes">Search</a><a href="/help">Help</a></html>'),
     "/help": ("text/html", '<html><a href="/help/contact">Contact</a><a href="/basket/delete">Empty</a></html>'),
     "/help/contact": ("text/html", "<html>Write to us</html>"),
+    "/openapi.json": ("application/json", '{"openapi": "3.0.0", "security": [{"key": []}], "paths": {"/api/users": {"get": {}}}}'),
+    "/api/users": ("application/json", '[{"id": 1, "email": "someone@example.com"}]'),
     "/.env": ("text/plain", "DB_HOST=db\nDB_PASSWORD=not-a-real-one\n"),
     "/.git/HEAD": ("text/plain", "ref: refs/heads/main\n"),
     "/.git/config": ("text/plain", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"),
