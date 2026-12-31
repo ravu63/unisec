@@ -63,7 +63,7 @@ class Scan(Base):
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     error: Mapped[str | None] = mapped_column(Text)
-    checks: Mapped[dict] = mapped_column(JSON, default=dict)  # check name -> "ok" / "skipped: ..." / "error: ..."
+    checks: Mapped[dict] = mapped_column(JSON, default=dict)  # check name -> "ok" / "partial: ..." / "skipped: ..." / "error: ..."
     finding_count: Mapped[int] = mapped_column(default=0)
     asset: Mapped[Asset] = relationship()
 

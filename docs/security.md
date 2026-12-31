@@ -24,7 +24,8 @@
 ## Safe scanning
 
 Web checks send only read requests (`GET`, `HEAD`, `OPTIONS`), only to the authorised host. Input checks use harmless
-markers. Nmap runs without scripts. No check logs in.
+markers. Links are followed only within the authorised address, slowly, up to a limit, and not if they look as if they
+change something ([details](scanners.md)). Nmap runs without scripts. No check logs in.
 
 Every Nuclei template is read before a scan and used only if all its requests are reads to the target. Templates that send
 data, run commands, upload files, use other protocols or contact other servers are left out, as are those tagged as denial

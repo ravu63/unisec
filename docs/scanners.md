@@ -1,6 +1,8 @@
 # Scanners
 
-Every scan lists its checks with `ok`, `skipped` or `error`. A clean result covers only the checks marked `ok`.
+Every scan lists its checks with `ok`, `partial`, `skipped` or `error`. A clean result covers only the checks marked `ok`.
+`partial` means that the check found what it could but did not get everywhere, and says why. A problem counts as fixed only
+after its check ended as `ok`.
 
 ## Web (`scanners/web.py`)
 
@@ -8,7 +10,8 @@ Target: an `http://` or `https://` URL.
 
 | Check | Looks for |
 |---|---|
-| `headers` | Missing or weak HSTS, CSP and other security headers, unsafe cookies |
+| `headers` | Missing or weak HSTS, CSP and other security headers, unsafe cookies, on the start page |
+| `pages` | The same on every other page the scan can reach, and a list of the pages it opened |
 | `transport` | A site that also works without HTTPS |
 | `tls` | Invalid or expiring certificates, old protocol versions |
 | `technology` | Server and framework names and versions |
@@ -17,8 +20,20 @@ Target: an `http://` or `https://` URL.
 | `input-handling` | Input returned without encoding, database errors caused by a quote, open redirects |
 | `nuclei` | Known vulnerabilities and exposed files, from the Nuclei templates that only read |
 
-Limits: `input-handling` reads the links and GET forms of the start page only, does not crawl, and skips addresses that
-look as if they change something, such as `delete` or `logout`. Pages behind a login are not tested.
+**Following links.** `pages` and `input-handling` follow the links of a site, starting at the target:
+
+- Same scheme, host and port only, and not above the directory of the target. `https://example.com/shop/` stays below
+  `/shop/`. Register `https://example.com/` for the whole site. A site that sends visitors on to `www.` needs that address.
+- At most 100 pages, five minutes and five pages per second. It stops when the site answers "too many requests" (429).
+- Of addresses that differ only in numbers, such as `/item/1` and `/item/2`, it opens three.
+- Links that look as if they change something, such as `delete`, `logout` or `cart`, are left alone. The finding "Pages
+  opened" lists them.
+- It submits no forms while following links. `input-handling` tests the GET forms of the start page, such as a search box,
+  and the parameters in links from all pages, at most 30.
+
+Not found: pages behind a login, links that only JavaScript creates, pages that nothing links to, and flaws in forms on other
+pages. `cors`, `technology` and `nuclei` look at the start page. On a site with more than 100 pages these two checks always end
+as `partial`, so close a repaired problem by hand there.
 
 **Nuclei takes time and is visible.** It sends about 8,000 requests, at most 25 per second: at least five minutes, and up to
 an hour on a slow site. After an hour it is stopped and the check ends as `error`. Only about half of the matching

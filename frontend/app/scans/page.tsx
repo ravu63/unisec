@@ -40,8 +40,9 @@ function Checks({ checks }: { checks: [string, string][] }) {
   const count = (start: string) => checks.filter(([, r]) => r.startsWith(start)).length;
   const failed = count("error");
   const skipped = count("skipped");
+  const partial = count("partial");
   return (
-    <Collapsible defaultIsOpen={false} trigger={<Text>{checks.length - failed - skipped} ran, {skipped} skipped, {failed} failed</Text>}>
+    <Collapsible defaultIsOpen={false} trigger={<Text>{checks.length - failed - skipped} ran{partial > 0 && `, ${partial} of them partly`}, {skipped} skipped, {failed} failed</Text>}>
       <VStack gap={1}>{checks.map(([name, r]) => <Text key={name} as="div" className="wrap" weight={r.startsWith("error") ? "bold" : "normal"}>{name}: {r}</Text>)}</VStack>
     </Collapsible>
   );

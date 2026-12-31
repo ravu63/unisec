@@ -10,7 +10,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from . import intel, notify
 from .db import Asset, FindingRow, Scan, ScanFinding, Threat, session, utcnow
 from .scanners import SCANNERS
-from .schema import SEVERITIES, CheckSkipped, Finding
+from .schema import SEVERITIES, CheckPartial, CheckSkipped, Finding
 
 log = logging.getLogger("unisec")
 
@@ -34,6 +34,8 @@ def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, .
             try:
                 results = _call(check)
                 outcome[name] = "ok"
+            except CheckPartial as e:
+                results, outcome[name] = e.findings, f"partial: {e}"
             except CheckSkipped as e:
                 outcome[name] = f"skipped: {e}"
                 continue
@@ -89,7 +91,7 @@ def _tell(db, scan: Scan, new: list[FindingRow], attacked: set[str]) -> None:
         before = db.scalar(select(Scan).where(Scan.asset_id == scan.asset_id, Scan.id < scan.id, Scan.finished_at.is_not(None))
                            .order_by(Scan.id.desc()).limit(1))
         failed = scan.status == "failed" and not (before and before.status == "failed")  # once, not every day
-        broken = [c for c, r in scan.checks.items() if r.startswith("error") and before and before.checks.get(c) == "ok"]
+        broken = [c for c, r in scan.checks.items() if r.startswith("error") and before and before.checks.get(c, "").startswith(("ok", "partial"))]
     known = db.scalars(select(FindingRow).where(FindingRow.cve.in_(attacked), FindingRow.status.in_(("open", "acknowledged"))))
     new_ids = {f.id for f in new}
     news = [f for f in new if f.severity != "info"] if automatic else []

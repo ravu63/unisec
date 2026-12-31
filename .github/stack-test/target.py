@@ -3,7 +3,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 PAGES = {
-    "/": ("text/html", '<html><title>Shop</title><a href="/search?q=shoes">Search</a></html>'),
+    "/": ("text/html", '<html><title>Shop</title><a href="/search?q=shoes">Search</a><a href="/help">Help</a></html>'),
+    "/help": ("text/html", '<html><a href="/help/contact">Contact</a><a href="/basket/delete">Empty</a></html>'),
+    "/help/contact": ("text/html", "<html>Write to us</html>"),
     "/.env": ("text/plain", "DB_HOST=db\nDB_PASSWORD=not-a-real-one\n"),
     "/.git/HEAD": ("text/plain", "ref: refs/heads/main\n"),
     "/.git/config": ("text/plain", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"),
@@ -21,8 +23,12 @@ class Handler(BaseHTTPRequestHandler):
         kind, body = PAGES.get(u.path, ("text/plain", ""))
         if u.path == "/search":
             kind, body = "text/html", f"<html>Results for {parse_qs(u.query).get('q', [''])[0]}</html>"
+        if u.path == "/basket/delete" and self.headers["User-Agent"].startswith("unisec"):
+            print("NOT A READ: followed a link that deletes", flush=True)
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", kind)
+        if u.path == "/help/contact":  # only a scan that follows links gets here
+            self.send_header("Set-Cookie", "session=x")
         self.send_header("Content-Length", str(len(body.encode())))
         self.end_headers()
         if self.command == "GET":

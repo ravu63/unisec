@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from unisec import tools
+from unisec.scanners import web
 
 # Joined at run time so that this repository does not trip secret scanners itself.
 AWS_KEY = "AKIA" + "Q3EGRTZ7WLNPX2VK"
@@ -20,6 +21,7 @@ def environment(monkeypatch, tmp_path, request):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'test.db').as_posix()}")
     monkeypatch.setenv("UNISEC_ALLOW_PRIVATE", "1")
     monkeypatch.setenv("UNISEC_OFFLINE", "1")
+    monkeypatch.setattr(web, "CRAWL_PAUSE", 0)
     if "external" not in request.keywords:  # same result whatever is installed
         monkeypatch.setattr(tools, "available", lambda name: None)
 

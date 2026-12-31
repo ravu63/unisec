@@ -7,20 +7,21 @@ import socket
 import ssl
 import tempfile
 import time
-from dataclasses import dataclass
+from collections import Counter, deque
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import yaml
 
 from .. import config, targets, tools
-from ..schema import CheckSkipped, Finding
+from ..schema import CheckPartial, CheckSkipped, Finding
 
 TIMEOUT = 10
 MAX_BODY = 500_000
-MAX_PROBES = 24
+MAX_PARAMS = 30
 PAUSE = 0.05
 UA = "unisec/0.2 (authorised security scan)"
 
@@ -86,6 +87,7 @@ def tls_context(verify: bool = True, only: ssl.TLSVersion | None = None) -> ssl.
 def checks(target: str, _ports: str | None = None):
     client = Client(target)
     home = lru_cache(maxsize=1)(lambda: client.follow(client.url))
+    site = lru_cache(maxsize=1)(lambda: Site(client, home()))
     yield {
         "headers": lambda: headers(home()),
         "transport": lambda: transport(client),
@@ -93,7 +95,8 @@ def checks(target: str, _ports: str | None = None):
         "technology": lambda: technology(home()),
         "exposed-files": lambda: exposed(client),
         "cors": lambda: cors(client, home().url),
-        "input-handling": lambda: inputs(client, home()),
+        "pages": lambda: pages(site()),
+        "input-handling": lambda: inputs(client, site()),
         "nuclei": lambda: nuclei(client),
     }
 
@@ -277,13 +280,19 @@ def cors(c: Client, url: str) -> list[Finding]:
 class _Links(HTMLParser):
     def __init__(self):
         super().__init__()
+        self.base = ""
         self.urls: list[str] = []
+        self.forms: list[str] = []
         self.form: tuple[str, list[str]] | None = None
 
     def handle_starttag(self, tag, attrs):
         a = {k: v or "" for k, v in attrs}
-        if tag == "a" and "?" in a.get("href", ""):
+        if tag == "base":
+            self.base = self.base or a.get("href", "")
+        elif tag in ("a", "area") and a.get("href"):
             self.urls.append(a["href"])
+        elif tag in ("iframe", "frame") and a.get("src"):
+            self.urls.append(a["src"])
         elif tag == "form" and a.get("method", "get").lower() == "get":
             self.form = (a.get("action", ""), [])
         elif tag in ("input", "textarea", "select") and self.form and a.get("name"):
@@ -293,67 +302,211 @@ class _Links(HTMLParser):
         if tag == "form" and self.form:
             action, names = self.form
             if names:
-                self.urls.append(action.split("?")[0] + "?" + urlencode({n: "1" for n in names}))
+                self.forms.append(action.split("?")[0] + "?" + urlencode({n: "1" for n in names}))
             self.form = None
 
 
-# GET should not change anything, but real applications break that rule.
-RISKY = re.compile(r"log-?out|sign-?out|delete|remove|destroy|drop|cancel|unsubscribe|reset|buy|pay|order|confirm", re.IGNORECASE)
+def _links(r: Response) -> tuple[list[str], list[str]]:
+    """(links, addresses that the GET forms lead to), all absolute"""
+    p = _Links()
+    if "html" in (r.get("content-type") or "html"):
+        with contextlib.suppress(AssertionError):  # how HTMLParser gives up on some broken pages
+            p.feed(r.body)
+
+    def full(links):
+        for link in links:
+            with contextlib.suppress(ValueError):
+                yield urljoin(urljoin(r.url, p.base), link.strip())
+    return list(full(p.urls)), list(full(p.forms))
+
+
+# GET should not change anything, but real applications break that rule. Short verbs count only as a whole word.
+RISKY = re.compile(r"log-?out|log-?off|sign-?out|delete|remove|destroy|drop|cancel|unsubscribe|reset|buy|pay|order|confirm|cart|checkout"
+                   r"|(?:^|[/?&=._])(?:add|approve|reject|(?:de)?activate|enable|disable|publish|archive|purge|clear|revoke|install"
+                   r"|save|update|create|submit|send|run|exec|execute|start|stop|restart|vote|subscribe)(?:$|[/?&=._])", re.IGNORECASE)
+NOT_A_PAGE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|svg|ico|css|js|map|woff2?|ttf|pdf|zip|gz|tgz|7z|rar|exe|msi|dmg|iso|apk|mp[34]|webm"
+                        r"|mov|avi|wav|docx?|xlsx?|pptx?|csv)$", re.IGNORECASE)
+MAX_PAGES = 100  # shortcut: fixed limits, make them a setting of the asset when somebody has a larger site
+MAX_ALIKE = 3
+CRAWL_SECONDS = 300
+CRAWL_PAUSE = 0.2
+
+
+def _shape(text: str) -> str:
+    """/item/17 and /item/18 are the same page with other content."""
+    return re.sub(r"[0-9a-f]{8,}|\d+", "0", text, flags=re.IGNORECASE)
+
+
+def _place(url: str) -> tuple[str, str, int]:
+    u = urlsplit(url)
+    return u.scheme, u.hostname or "", u.port or (443 if u.scheme == "https" else 80)
+
+
+class Site:
+    """The start page and what can be reached from it by links alone: same origin, not above the directory of the target."""
+
+    def __init__(self, c: Client, home: Response):
+        self.home, self.pages, self.missing, self.risky = home, [home], [], set()
+        self.root = unquote(urlsplit(c.url).path or "/").rpartition("/")[0] + "/"
+        self.links = {self.allowed(home.url) or home.url: None}
+        queue, alike, failed = deque(), Counter(), []
+
+        def collect(r: Response):
+            # a redirect is one more link, so that it cannot lead to a place where a link may not
+            for link in [*_links(r)[0], *([urljoin(r.url, r.get("location"))] if r.get("location") else [])]:
+                url = self.allowed(link)
+                if not url or url in self.links:
+                    continue
+                self.links[url] = None
+                alike[_shape(url)] += 1
+                if alike[_shape(url)] <= MAX_ALIKE:
+                    queue.append(url)
+
+        collect(home)
+        end = time.monotonic() + CRAWL_SECONDS
+        while queue:
+            if len(self.pages) >= MAX_PAGES:
+                self.missing.append(f"stopped after {MAX_PAGES} pages")
+                break
+            if time.monotonic() > end:
+                self.missing.append(f"stopped after {CRAWL_SECONDS} seconds and {len(self.pages)} pages")
+                break
+            time.sleep(CRAWL_PAUSE)
+            url = queue.popleft()
+            try:
+                r = c.get(url)
+            except (OSError, http.client.HTTPException):
+                r = None
+            if r and r.status == 429:
+                self.missing.append(f"the site asked to slow down after {len(self.pages)} pages")
+                break
+            if not r or r.status >= 500:
+                failed.append(urlsplit(url).path)
+                if len(failed) >= 10:
+                    self.missing.append("stopped after 10 pages that failed")
+                    break
+            if r:
+                collect(r)
+                self.pages.append(replace(r, body=""))  # only the links were needed; 100 bodies are a lot of memory
+        if failed:
+            self.missing.append(f"{len(failed)} pages failed: {', '.join(failed[:3])}"[:200])
+
+    def allowed(self, link: str) -> str | None:
+        """The address in the form to request, or None if it must be left alone."""
+        try:
+            if _place(link) != _place(self.home.url):
+                return None
+        except ValueError:
+            return None
+        u = urlsplit(link)
+        path, query = (quote(x, safe="/%:@!$&'()*+,;=~?") for x in (u.path or "/", u.query))
+        plain = unquote(unquote(path))  # twice: some servers decode twice
+        if not plain.startswith(self.root) or ".." in plain.split("/") or "\\" in plain or NOT_A_PAGE.search(plain):
+            return None
+        if RISKY.search(plain.removeprefix(self.root) + "?" + unquote(query)):
+            self.risky.add(path)
+            return None
+        return urlunsplit((*urlsplit(self.home.url)[:2], path, query, ""))
+
+
+def _finish(missing: list[str], out: list[Finding]) -> list[Finding]:
+    if missing:
+        raise CheckPartial("; ".join(missing), out)
+    return out
+
+
+def pages(site: Site) -> list[Finding]:
+    """Headers and cookies of the other pages. One finding per problem, not one per page."""
+    home = site.home
+    if 300 <= home.status < 400:
+        raise CheckSkipped(f"the start page leads to {_origin(urljoin(home.url, home.get('location')))}, which is not part of this asset")
+    found: dict[str, tuple[Finding, list[str]]] = {}
+    for r in site.pages[1:]:
+        shown = r.status == 200 and "html" in r.get("content-type")
+        for f in headers(r):
+            if shown or f.rule_id == "web.cookie.flags":
+                found.setdefault(f.fingerprint, (f, []))[1].append(urlsplit(r.url).path)
+    out = []
+    for f, where in found.values():
+        more = f" and {len(where) - 5} more" if len(where) > 5 else ""
+        f.evidence = f"{f.evidence}\nSeen on {', '.join(where[:5])}{more}".strip()[:1000]
+        out.append(f)
+    paths = list(dict.fromkeys(urlsplit(r.url).path for r in site.pages))
+    left = f" Left alone, because the address looks as if it changes something: {', '.join(sorted(site.risky)[:10])}." if site.risky else ""
+    out.append(Finding(rule_id="web.pages", title="Pages opened", severity="info", location=_origin(home.url),
+                       description=f"The scan opened {len(site.pages)} addresses: {', '.join(paths[:50])}"
+                                   f"{' and others' if len(paths) > 50 else ''}.{left}"[:4000],
+                       remediation="Check that nothing important is missing. Pages behind a login, and links that only "
+                                   "JavaScript creates, are not found."))
+    return _finish(site.missing, out)
+
+
 SQL_ERROR = re.compile(r"you have an error in your sql syntax|unclosed quotation mark|unterminated quoted string"
                        r"|sqlite3?\.(?:operational|programming)error|ORA-\d{5}|pg_query\(\)|SQLSTATE\[", re.IGNORECASE)
 MARK = "unisec7x\"'<q>"
 
 
-def inputs(c: Client, home: Response) -> list[Finding]:
-    parser = _Links()
-    parser.feed(home.body)
+def inputs(c: Client, site: Site) -> list[Finding]:
     params: dict[tuple[str, str], str] = {}
-    for link in [home.url, *parser.urls]:
-        try:
-            url = urljoin(home.url, link)
-            u = urlsplit(url)
-        except ValueError:
-            continue
-        if u.hostname != c.host or u.scheme not in ("http", "https") or RISKY.search(url):
-            continue
-        for name, _ in parse_qsl(u.query, keep_blank_values=True):
-            params.setdefault((u.path, name), url)
+    # Forms only from the start page: on the other pages the scan follows links and submits nothing.
+    for url in [*site.links, *filter(None, map(site.allowed, _links(site.home)[1]))]:
+        if site.allowed(url):  # the start page itself may be one to leave alone
+            for name, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True):
+                params.setdefault((_shape(urlsplit(url).path), name), url)
     if not params:
-        raise CheckSkipped("no query parameters found on the start page")
+        raise CheckSkipped("no query parameters found")
+    missing = list(site.missing)
+    if len(params) > MAX_PARAMS:
+        missing.append(f"tested {MAX_PARAMS} of {len(params)} parameters")
     out = []
 
     def probe(url: str, name: str, value: str) -> Response:
         u = urlsplit(url)
         q = [(k, value if k == name else v) for k, v in parse_qsl(u.query, keep_blank_values=True)]
-        return c.get(urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), "")))
+        r = c.get(urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), "")))
+        if r.status == 429:
+            raise ConnectionError("asked to slow down")
+        return r
 
-    # shortcut: start page only, no crawling. Nuclei or a crawler would be needed for whole-site coverage
-    for (path, name), url in list(params.items())[:MAX_PROBES // 2]:
+    def test(shape: str, name: str, url: str):
+        path = urlsplit(url).path
         where = f"{_origin(url)}{path}?{name}="
+
+        def add(rule, **kw):  # /item/17 today and /item/18 tomorrow are one problem
+            out.append(Finding(rule_id=rule, location=where, dedup_key=f"{rule}|{_origin(url)}{shape}?{name}=" if shape != path else "", **kw))
+
         r = probe(url, name, MARK)
         if MARK in r.body and "html" in r.get("content-type"):
-            out.append(Finding(rule_id="web.xss.reflected", title=f"Input reflected without encoding: {name}",
-                               severity="high", cwe="CWE-79", location=where,
-                               evidence="Harmless marker with quotes and angle brackets came back unchanged",
-                               description="The parameter is copied into the page as HTML, which usually means "
-                                           "reflected cross-site scripting.",
-                               remediation="Encode output for its HTML context and add a Content-Security-Policy.",
-                               references=["https://owasp.org/www-community/attacks/xss/"]))
-        if (m := SQL_ERROR.search(r.body)) and not SQL_ERROR.search(home.body):
-            out.append(Finding(rule_id="web.sqli.error", title=f"Database error caused by input: {name}",
-                               severity="high", cwe="CWE-89", location=where, evidence=m[0][:120],
-                               description="A quote character in the parameter produced a database error, which "
-                                           "suggests SQL injection. Confirm by reviewing the query.",
-                               remediation="Use parameterised queries and hide database errors.",
-                               references=["https://owasp.org/www-community/attacks/SQL_Injection"]))
+            add("web.xss.reflected", title=f"Input reflected without encoding: {name}", severity="high", cwe="CWE-79",
+                evidence="Harmless marker with quotes and angle brackets came back unchanged",
+                description="The parameter is copied into the page as HTML, which usually means reflected cross-site scripting.",
+                remediation="Encode output for its HTML context and add a Content-Security-Policy.",
+                references=["https://owasp.org/www-community/attacks/xss/"])
+        if (m := SQL_ERROR.search(r.body)) and not SQL_ERROR.search(c.get(url).body):
+            add("web.sqli.error", title=f"Database error caused by input: {name}", severity="high", cwe="CWE-89", evidence=m[0][:120],
+                description="A quote character in the parameter produced a database error, which suggests SQL injection. "
+                            "Confirm by reviewing the query.",
+                remediation="Use parameterised queries and hide database errors.",
+                references=["https://owasp.org/www-community/attacks/SQL_Injection"])
         if re.search(r"next|url|redirect|return|goto|dest|continue", name, re.IGNORECASE):
             r = probe(url, name, "https://unisec-check.invalid/")
             if 300 <= r.status < 400 and r.get("location").startswith("https://unisec-check.invalid"):
-                out.append(Finding(rule_id="web.redirect.open", title=f"Open redirect: {name}", severity="medium",
-                                   cwe="CWE-601", location=where, evidence=f"Location: {r.get('location')}"[:200],
-                                   description="The site redirects to any address given in the parameter.",
-                                   remediation="Allow relative paths or a fixed list of destinations only."))
-    return out
+                add("web.redirect.open", title=f"Open redirect: {name}", severity="medium", cwe="CWE-601",
+                    evidence=f"Location: {r.get('location')}"[:200],
+                    description="The site redirects to any address given in the parameter.",
+                    remediation="Allow relative paths or a fixed list of destinations only.")
+
+    failed = 0
+    for (shape, name), url in list(params.items())[:MAX_PARAMS]:
+        try:
+            test(shape, name, url)
+        except (OSError, http.client.HTTPException):
+            failed += 1
+            if failed >= 5:
+                break
+    if failed:
+        missing.append(f"{failed} parameters got no answer")
+    return _finish(missing, out)
 
 
 READS = {"GET", "HEAD", "OPTIONS"}

@@ -197,7 +197,7 @@ It will ask who allowed that. So will the police.
 It only reads. A website that changes when somebody reads it was already broken, but scan a test copy first if you are not sure.
 
 **Nothing found. Am I safe?**
-You are safe from what it checks. It does not log in to your site, does not follow links beyond the start page, and does not understand your business rules. A password reset that forgets to check the code looks fine to every scanner.
+You are safe from what it checks. It does not log in to your site, does not see links that only JavaScript creates, stops after 100 pages, and does not understand your business rules. A password reset that forgets to check the code looks fine to every scanner.
 
 **Why does a website take so long?**
 About 8,000 polite requests, 25 per second. Impolite would be faster.
