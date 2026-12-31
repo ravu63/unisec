@@ -16,7 +16,7 @@ terminal ──> unisec (Typer) ───────────────┼
 | `tools.py` | Runs external programs, clones repositories, lists files |
 | `intel.py` | CVE and CVSS data from OSV and NVD |
 | `schema.py`, `db.py` | The finding format and the tables |
-| `advice.py` | The action plan for leaked credentials |
+| `advice.py` | The action plan for the findings |
 | `auth.py`, `reports.py`, `ai.py` | Logins and roles, exports, the AI assistant |
 | `api.py`, `cli.py`, `worker.py` | Thin entry points |
 

@@ -59,7 +59,7 @@ unisec asset-add cloud aws:123456789012 --authorization "Our own AWS account, ap
 unisec scan 1 --fail-on high           # exit code 2 if a high or critical finding is open: useful in CI
 unisec findings --severity critical --severity high
 unisec report report.pdf --asset-id 1  # or .json, .csv
-unisec suggest 1                       # what to do about leaked credentials, step by step
+unisec suggest 1                       # what to do first, step by step
 unisec explain 17                      # AI explanation, if configured
 ```
 

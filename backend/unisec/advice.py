@@ -1,8 +1,11 @@
-"""What to do about leaked credentials, in order. Built from stored findings only, without the AI assistant."""
+"""What to do about the findings, in order. Built from stored findings only, without the AI assistant."""
 import re
 from pathlib import PurePosixPath
 
+from packaging.version import InvalidVersion, Version
+
 from .db import FindingRow
+from .schema import SEVERITIES
 
 # what the finding says -> name, what to do, where. The first match wins.
 KINDS = [(re.compile(rx, re.IGNORECASE), *rest) for rx, *rest in (
@@ -32,6 +35,8 @@ KINDS = [(re.compile(rx, re.IGNORECASE), *rest) for rx, *rest in (
 )]
 KEY_FILE = re.compile(r"(?i)\.(?:pem|key|p12|pfx|ppk|jks)$|(?:^|/)id_(?:rsa|dsa|ecdsa|ed25519)$")
 MARK = "[redacted]"
+MAX_PROBLEMS = 15  # a longer list is not a plan
+MAX_PLACES = 20
 COMMANDS = """git clone YOUR-REPOSITORY-ADDRESS cleaned
 cd cleaned
 git filter-repo --sensitive-data-removal{options}"""
@@ -43,19 +48,119 @@ def is_leak(f: FindingRow) -> bool:
 
 
 def suggest(rows: list[FindingRow]) -> list[dict]:
-    """One plan per asset that has unresolved leaks."""
+    """One plan per asset with unresolved findings: leaks first, then by severity."""
     by_asset: dict[int, list[FindingRow]] = {}
     for f in rows:
-        if is_leak(f) and f.status in ("open", "acknowledged"):
+        if f.status in ("open", "acknowledged") and f.severity != "info":
             by_asset.setdefault(f.asset_id, []).append(f)
-    return [{"asset_id": i, "asset": fs[0].asset.name, "leaks": len(fs), "steps": _steps(fs)} for i, fs in by_asset.items()]
+    plans = []
+    for i, fs in by_asset.items():
+        leaks = [f for f in fs if is_leak(f)]
+        steps = (_leaks(leaks) if leaks else []) + _problems([f for f in fs if not is_leak(f)])
+        steps.append(_step("Scan again", "Findings that are gone are marked as fixed by themselves."))
+        plans.append({"asset_id": i, "asset": fs[0].asset.name, "leaks": len(leaks), "findings": len(fs), "steps": steps})
+    return plans
 
 
 def _step(title: str, text: str, fs: list[FindingRow] = (), link: str | None = None, code: list[dict] = ()) -> dict:
-    return {"title": title, "text": text, "places": sorted({f.location for f in fs}), "link": link, "code": list(code)}
+    places = sorted({f.location for f in fs})
+    if len(places) > MAX_PLACES:
+        places = [*places[:MAX_PLACES], f"and {len(places) - MAX_PLACES} more"]
+    return {"title": title, "text": text, "severity": min((f.severity for f in fs), key=SEVERITIES.index, default=None),
+            "places": places, "link": link, "code": list(code)}
 
 
-def _steps(fs: list[FindingRow]) -> list[dict]:
+def _problems(fs: list[FindingRow]) -> list[dict]:
+    """One step for each kind of problem, and one for all packages of a file."""
+    groups: dict[tuple, list[FindingRow]] = {}
+    for f in fs:
+        if f.rule_id.startswith("dependency."):
+            key = ("packages", f.location)
+        elif f.rule_id.startswith("cve."):
+            key = ("service", f.evidence)
+        else:  # "Public storage bucket: <name>": the name belongs to the place, not to the problem
+            key = ("problem", f.rule_id, f.title if f.asset.kind == "code" else f.title.split(": ", 1)[0])
+        groups.setdefault(key, []).append(f)
+    steps = [_packages(key[1], found) if key[0] == "packages" else _service(key[1], found) if key[0] == "service"
+             else _step(key[2], found[0].remediation, found, _link(found[0])) for key, found in groups.items()]
+    sizes = [len(found) for found in groups.values()]
+    order = sorted(range(len(steps)), key=lambda i: (SEVERITIES.index(steps[i]["severity"]), -sizes[i]))
+    chosen = [steps[i] for i in order[:MAX_PROBLEMS]]
+    if rest := order[MAX_PROBLEMS:]:
+        chosen.append(_step("Then look at the rest", f"{len(rest)} less urgent kinds of problem remain, with {sum(sizes[i] for i in rest)} "
+                            "findings. They join this plan when the steps above are done."))
+    return chosen
+
+
+def _link(f: FindingRow) -> str | None:
+    return next((r for r in f.references or [] if str(r).startswith("https://")), None)
+
+
+def _known(fs: list[FindingRow]) -> str:
+    return f"{len(fs)} known vulnerabilit{'y' if len(fs) == 1 else 'ies'}"
+
+
+def _service(evidence: str, fs: list[FindingRow]) -> dict:
+    name = evidence.removeprefix("Detected ")
+    return _step(f"Update {name}", f"This version has {_known(fs)}, for example "
+                 f"{', '.join(f.cve for f in sorted(fs, key=lambda f: -(f.cvss or 0))[:3] if f.cve)}. Install the newest version from your "
+                 "system or vendor. If that is a Linux distribution's package, it may be fixed already without a new version number: "
+                 "check its changelog, then mark the findings as false positives.", fs, _link(fs[0]))
+
+
+def _packages(path: str, fs: list[FindingRow]) -> dict:
+    by_package: dict[str, list[FindingRow]] = {}
+    for f in fs:
+        by_package.setdefault(f.evidence, []).append(f)
+    lines, big, stuck = [], [], []
+    for package, found in sorted(by_package.items(), key=lambda x: x[0].lower()):
+        name, _, now = package.rpartition("==")
+        fixes = [re.findall(r"[^\s,]+", m[1].rstrip(".")) if (m := re.search(r"Fixed in: (.+)$", f.remediation)) else [] for f in found]
+        target = safe_version(now, [x for x in fixes if x])
+        if not all(fixes) or not target:
+            stuck.append(package)
+        if target:
+            lines.append(f"{name}=={target}" if path.endswith(".txt") else f"{name}  {now} -> {target}")
+            if _branch(Version(now)) != _branch(target):
+                big.append(name)
+    text = (f"{_known(fs)} in {len(by_package)} package{'s' * (len(by_package) > 1)}. ")
+    if lines:
+        text += ("The list shows the lowest versions that fix them. Newer versions can have problems of their own, which only the next scan "
+                 "shows, so take the newest release you can. Remove packages you do not use instead. If a package only came in through "
+                 "another one, upgrade that one. Then install and run your tests. ")
+    if big:
+        text += f"Read the release notes first for {', '.join(big)}: this is a big step that can change how the package works. "
+    if stuck:
+        text += f"No fixed version is known for every problem of {', '.join(stuck)}: watch for a new release or replace it."
+    return _step(f"Upgrade the packages in {path}", text.strip(), fs, code=[{"name": path, "content": "\n".join(lines)}] if lines else [])
+
+
+def _branch(v: Version) -> tuple[int, ...]:
+    return v.release[:1] if v.major else v.release[:2]  # below 1.0 every minor version may break things
+
+
+def safe_version(now: str, fixes: list[list[str]]) -> Version | None:
+    """The lowest listed version that has every fix. fixes: for each vulnerability, the first good version of each branch."""
+    try:
+        current = Version(now)
+        good = [sorted(v for v in map(Version, f) if v > current) for f in fixes]
+    except InvalidVersion:
+        return None
+    if not good or not all(good):
+        return None
+    return next((t for t in sorted({v for f in good for v in f}) if all(_has_fix(t, f) for f in good)), None)
+
+
+def _has_fix(target: Version, fixes: list[Version]) -> bool:
+    """3.0.0 is newer than the fix in 2.3.8, but not fixed if 3.x got its fix in 3.0.1."""
+    before, after = [v for v in fixes if v <= target], [v for v in fixes if v > target]
+    if not before or not after:
+        return bool(before)
+    depth = 2 if before[-1].major == after[0].major else 1
+    return (target.major, target.minor)[:depth] == (before[-1].major, before[-1].minor)[:depth]
+
+
+def _leaks(fs: list[FindingRow]) -> list[dict]:
     secrets = [f for f in fs if f.rule_id != "history.data-file"]
     data = [f for f in fs if f.rule_id == "history.data-file"]
     past = [f for f in secrets if f.rule_id == "history.secret"]
@@ -79,7 +184,6 @@ def _steps(fs: list[FindingRow]) -> list[dict]:
                            "Never commit them: add files such as .env to .gitignore.", now))
     if past or data:
         steps.append(_clean_history(past, now, data))
-    steps.append(_step("Scan again", "Findings that are gone are marked as fixed by themselves."))
     return steps
 
 

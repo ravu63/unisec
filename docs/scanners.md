@@ -67,14 +67,6 @@ top directory of the repository, and misses secrets added only while resolving a
 
 No check understands an application's logic, such as a password reset that forgets to verify a code. Review that by hand.
 
-### After a leak is found
-
-The findings page and `unisec suggest ASSET` show an ordered plan: which credential to replace and where, then how to clean
-the files and the Git history. It is made from the findings alone, without the AI assistant. unisec does not store the
-credentials, so the plan finds them in the history by the text around them. It prints commands but never runs them.
-
-The plan covers credentials and committed databases. Other findings carry their own advice.
-
 ## Cloud (`scanners/cloud.py`)
 
 Target: a directory or git URL with configuration files, or `aws:<account id>`.
@@ -97,3 +89,18 @@ AWS credentials come from the usual AWS environment variables or profile. Use th
 
 Limits: Terraform variables and modules are not evaluated, and Helm templates are not rendered. The free edition of Checkov
 gives no severity, so its findings are shown as `medium`. Only AWS is supported as a live cloud account.
+
+## What to do with the findings
+
+The findings page and `unisec suggest ASSET` show an ordered plan for each asset. It is made from the unresolved findings
+alone, without the AI assistant, and leaves out findings of severity `info`.
+
+1. **Leaked credentials**: which one to replace and where, then how to clean the files and the Git history. unisec does not
+   store the credentials, so the plan finds them in the history by the text around them.
+2. **Everything else, by severity**: one step for each kind of problem, one for each outdated service, and one upgrade list
+   for each dependency file. A plan shows at most 15 of these and says how much is left.
+
+The upgrade list names the lowest version that fixes every vulnerability found. A newer version can have problems of its
+own, which only the next scan shows. The plan does not check that the versions work together.
+
+The plan prints commands but never runs them and never changes your files.

@@ -93,6 +93,8 @@ def scan(asset_id: int, as_json: Json = False,
         show([service.finding_dict(f) for f in rows], ["id", "severity", "status", "title", "location"], as_json)
         if any(advice.is_leak(f) and f.status in ("open", "acknowledged") for f in rows):
             typer.secho(f"Leaked credentials found. What to do now: unisec suggest {asset_id}", fg="yellow", err=True)
+        elif advice.suggest(rows):
+            typer.echo(f"What to do first: unisec suggest {asset_id}", err=True)
         bad = SEVERITIES[:SEVERITIES.index(fail_on) + 1] if fail_on else []
         if any(f.severity in bad and f.status in ("open", "acknowledged") for f in rows):
             raise typer.Exit(2)
@@ -150,7 +152,7 @@ def report(output: Annotated[Path, typer.Argument(help="File ending in .pdf, .js
 
 @app.command()
 def suggest(asset_id: int, as_json: Json = False):
-    """Show what to do about leaked credentials, step by step."""
+    """Show what to do about the findings, step by step."""
     with session() as db:
         service.get(db, Asset, asset_id)
         plans = advice.suggest(service.list_findings(db, limit=service.MAX_ROWS, asset_id=asset_id)[0])
@@ -158,10 +160,10 @@ def suggest(asset_id: int, as_json: Json = False):
         typer.echo(json.dumps(plans, indent=2, ensure_ascii=False))
         return
     if not plans:
-        typer.echo("No unresolved leaks.")
+        typer.echo("Nothing to do.")
     for plan in plans:
         for n, s in enumerate(plan["steps"], 1):
-            typer.secho(f"\n{n}. {s['title']}", bold=True)
+            typer.secho(f"\n{n}. {s['title']}" + (f" ({s['severity']})" if s["severity"] else ""), bold=True)
             typer.echo("   " + "\n   ".join(filter(None, [s["text"], s["link"], *(f"- {p}" for p in s["places"])])))
             for c in s["code"]:
                 typer.echo(f"\n--- {c['name']} ---\n{c['content']}")
