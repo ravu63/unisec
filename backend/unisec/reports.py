@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from xml.sax.saxutils import escape
 
+from . import advice
 from .db import FindingRow, utcnow
 from .schema import SEVERITIES
 from .service import finding_dict, stamp
@@ -18,7 +19,7 @@ def render(fmt: str, rows: list[FindingRow], total: int, scope: str) -> bytes:
     counts = Counter(d["severity"] for d in data)
     head = {"generated_at": stamp(utcnow()), "scope": scope, "total": total, "included": len(data),
             "by_severity": {s: counts[s] for s in SEVERITIES}}
-    return {"json": _json, "csv": _csv, "pdf": _pdf}[fmt](head, data)
+    return _pdf(head, data, advice.suggest(rows)) if fmt == "pdf" else {"json": _json, "csv": _csv}[fmt](head, data)
 
 
 def _json(head, data) -> bytes:
@@ -38,10 +39,16 @@ def _csv(_head, data) -> bytes:
 COLORS = {"critical": "#7f1d1d", "high": "#b91c1c", "medium": "#b45309", "low": "#1d4ed8", "info": "#4b5563"}
 
 
-def _pdf(head, data) -> bytes:
+def _printable(code: list[dict]) -> bool:
+    """Text copied from a PDF breaks where a line wraps, and characters the font lacks become question marks."""
+    lines = [line for c in code for line in c["content"].splitlines()]
+    return all(len(line) <= 80 and line.encode("cp1252", "replace").decode("cp1252") == line for line in lines)
+
+
+def _pdf(head, data, plans) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table
+    from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table
 
     css = getSampleStyleSheet()
     small = ParagraphStyle("small", parent=css["BodyText"], fontSize=8.5, leading=11, wordWrap="CJK")  # breaks long URLs
@@ -56,6 +63,24 @@ def _pdf(head, data) -> bytes:
             Paragraph(f"Findings: {head['total']}" + (f" (first {head['included']} shown)"
                       if head["included"] < head["total"] else ""), css["BodyText"]), Spacer(1, 8),
             Table([SEVERITIES, [head["by_severity"][s] for s in SEVERITIES]]), Spacer(1, 12)]
+    code = ParagraphStyle("code", parent=small, fontName="Courier", leftIndent=12, spaceBefore=3, spaceAfter=3)
+    for p in plans:
+        body.append(Paragraph(text(f"What to do first in {p['asset']}", 300), css["Heading2"]))
+        for n, s in enumerate(p["steps"], 1):
+            sev = f' <font color="{COLORS[s["severity"]]}">{s["severity"].upper()}</font>' if s["severity"] else ""
+            step = [Paragraph(f"{n}. {text(s['title'], 300)}{sev}", css["Heading4"]), Paragraph(text(s["text"]), small)]
+            if s["link"]:
+                step.append(Paragraph(text(s["link"], 300), small))
+            if s["places"]:
+                step.append(Paragraph("<b>Where:</b> " + text("; ".join(s["places"])), small))
+            if _printable(s["code"]):
+                step += [Paragraph(text(f"{c['name']}\n{c['content']}", 5000), code) for c in s["code"]]
+            else:
+                step.append(Paragraph("<b>Copy the files and commands</b> from the Findings page of the dashboard, or from: "
+                                      f"unisec suggest {p['asset_id']}", small))
+            body.append(KeepTogether(step))
+    if data:
+        body.append(Paragraph("All findings", css["Heading2"]))
     for d in data:
         ids = ", ".join(filter(None, [d["cve"], d["cwe"], f"CVSS {d['cvss']}" if d["cvss"] is not None else None]))
         body += [Paragraph(f'<font color="{COLORS[d["severity"]]}">{d["severity"].upper()}</font> {text(d["title"], 300)}',

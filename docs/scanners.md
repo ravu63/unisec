@@ -103,4 +103,7 @@ alone, without the AI assistant, and leaves out findings of severity `info`.
 The upgrade list names the lowest version that fixes every vulnerability found. A newer version can have problems of its
 own, which only the next scan shows. The plan does not check that the versions work together.
 
+The PDF report starts with the same plan. Long rules and commands are left out there, because copying them from a PDF breaks
+them.
+
 The plan prints commands but never runs them and never changes your files.

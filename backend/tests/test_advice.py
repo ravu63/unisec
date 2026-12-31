@@ -1,12 +1,14 @@
+import io
 import json
 import re
 
 import pytest
 from conftest import AWS_KEY
+from pypdf import PdfReader
 from test_code import commit, git
 from test_platform import NOTE, PASSWORD, add, cli_run, client, login, scan  # noqa: F401
 
-from unisec import advice
+from unisec import advice, reports
 from unisec.db import Asset, FindingRow
 
 AZURE = "Rb3+" * 22 + "=="
@@ -94,6 +96,32 @@ def test_one_step_per_outdated_service():
     [plan] = advice.suggest(rows)
     assert plan["steps"][0]["title"] == "Update f5 nginx 1.18.0"
     assert "2 known vulnerabilities, for example CVE-1-9, CVE-1-5" in plan["steps"][0]["text"]
+
+
+def pdf_text(*rows):
+    for n, f in enumerate(rows, 1):
+        f.id, f.description, f.source, f.first_seen, f.last_seen = n, "d", "s", None, None
+    pages = PdfReader(io.BytesIO(reports.render("pdf", list(rows), len(rows), "all"))).pages
+    return re.sub(r"\s+", " ", " ".join(p.extract_text() for p in pages))
+
+
+def test_pdf_starts_with_the_plan():
+    text = pdf_text(package("Werkzeug", "2.1.1", "3.0.6"), problem("code.sql", "SQL <b>& more", "high", location="a.py:7"))
+    parts = ["What to do first in Shop", "Upgrade the packages in requirements.txt HIGH", "Werkzeug==3.0.6", "SQL <b>& more HIGH",
+             "Where: a.py:7", "Scan again", "All findings", "Werkzeug 2.1.1: bad"]
+    assert sorted(parts, key=text.index) == parts
+
+
+def test_pdf_prints_no_commands_that_would_break_when_copied():
+    text = pdf_text(finding("history.secret", location="a.py (commit abc1234)", evidence="connect('" + "x" * 90 + "=[redacted]')"))
+    assert "unisec suggest 1" in text
+    assert "filter-repo --sens" not in text
+    assert "REMOVED" not in text
+
+
+def test_pdf_without_open_findings_has_no_plan():
+    assert "What to do" not in pdf_text(finding(status="fixed"))
+    assert "No findings in this scope" in pdf_text()
 
 
 def test_hostile_file_names_never_reach_a_command():

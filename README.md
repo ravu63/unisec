@@ -1,98 +1,177 @@
-# unisec
+<p align="center">
+  <img src="docs/assets/logo.svg" width="170" alt="unisec logo: an inspection tag with four windows, one of them ticked">
+</p>
 
-One vulnerability scanner for web applications, networks, source code and cloud configuration. A web dashboard and a
-command line share the same engine and database, so both give the same results.
+<h1 align="center">unisec</h1>
 
-**Scan only what you own or have written permission to scan.** Every asset records who authorised it and why, and
-nothing can be scanned without that record.
+<p align="center">
+  <em>It asks first. It looks everywhere. It changes nothing.</em>
+</p>
 
-| Domain | Built-in checks (nothing to install) | Used as well when installed |
+<p align="center">
+  <a href="https://github.com/ravu63/unisec/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ravu63/unisec/ci.yml?branch=main&style=flat-square&label=checks&color=0F4C55" alt="Status of the automated checks"></a>
+  <img src="https://img.shields.io/badge/scans-web%2C%20network%2C%20code%2C%20cloud-0F4C55?style=flat-square" alt="Scans web, network, code and cloud">
+  <img src="https://img.shields.io/badge/works%20with-6%20open--source%20scanners-0F4C55?style=flat-square" alt="Works with 6 open-source scanners">
+  <img src="https://img.shields.io/badge/python-3.12%2B-0F4C55?style=flat-square" alt="Python 3.12 or newer">
+</p>
+
+<p align="center">
+  <img src="docs/assets/hero.png" width="880" alt="Finds the holes. Tells you which one to fix first. An inspection tag lists what to do first in a sample project: replace the database password, take the credentials out of the files, upgrade 4 packages with 21 known flaws, and seven more steps. From a real scan: 28 findings, 10 steps.">
+</p>
+
+<p align="center">
+  <strong>One vulnerability scanner for websites, networks, source code and cloud setups.</strong><br>
+  A dashboard and a command line, one engine, the same results in both.
+</p>
+
+---
+
+You know the inspector. Hi-vis jacket, clipboard, no small talk. Asks who let them in and writes the name down. Walks through the whole building, opens every door, moves nothing. Then hangs a tag on the handle: fix this first.
+
+unisec is that inspector, for the things you run.
+
+> **Scan only what you own or have written permission to scan.** unisec will not start without a note of who allowed it.
+
+## Before / after
+
+Most scanners hand you a list and wish you luck. This is what 28 findings look like here:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/plan-dark.png">
+    <img src="docs/assets/plan-light.png" width="880" alt="The findings page. A box titled What to do first in Sample shop lists numbered steps with their severity: replace the password, take the credentials out of the files, and one upgrade list for all packages with a copy button.">
+  </picture>
+</p>
+
+Leaked passwords come first, because clean code does not help while the old password still works. Twenty-one package warnings become one list you can paste. The same mistake in ten files is one step with ten places. The PDF report opens with this plan too, for the people who only read page one.
+
+## Numbers
+
+Measured on deliberately broken test targets, on GitHub's machines, through the dashboard's own API:
+
+| Scan | Time | What it found |
 |---|---|---|
-| Web | security headers, cookies, HTTPS and TLS, versions, exposed files, CORS, reflected input, SQL errors, redirects | Nuclei |
-| Network | open ports, exposed services, clear-text protocols, weak configuration, CVEs by version | Nmap |
-| Code | Python, JavaScript/TypeScript, Java and Go patterns, secrets, vulnerable dependencies | Semgrep, Gitleaks, OSV-Scanner |
-| Cloud | Terraform, Docker, Kubernetes, a live AWS account | Checkov |
+| Network | 10 s | An old nginx and the six CVEs that come with it |
+| Code | 25 s | Command injection, path traversal, a leaked key, vulnerable packages |
+| Cloud files | 35 s | A firewall open to the world, a container with full control of its host |
+| Website | 5 min | An exposed `.env`, an exposed `.git`, cross-site scripting |
 
-## Start with Docker
+And one for the to-do list: a sample project with seven old packages had 124 known vulnerabilities. After following the plan, 8. Seven of those exist only in the newer version of one package, which is why the last step is always "scan again".
 
-The images contain all external scanners.
+## How it works
+
+<p align="center">
+  <img src="docs/assets/flow.png" width="880" alt="Five tags on a string. 1: you say who allowed it; no permission on file, no scan. 2: it looks; its own checks run first and six open-source scanners join in when installed. 3: it tidies up; two tools with the same problem give one finding. 4: you get a list, leaked passwords first. 5: you scan again; what is gone closes by itself, what comes back reopens.">
+</p>
+
+| | Its own checks, nothing to install | Joins in when installed |
+|---|---|---|
+| **Web** | headers, cookies, TLS, exposed files, CORS, injected input, redirects | Nuclei |
+| **Network** | open ports, clear-text services, databases without a login, CVEs by version | Nmap |
+| **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages | Semgrep, Gitleaks, OSV-Scanner |
+| **Cloud** | Terraform, Docker, Kubernetes, a live AWS account (read-only) | Checkov |
+
+Every scan says which checks ran, which were skipped and which failed. A missing tool never looks like a clean result.
+
+## Looks, does not touch
+
+- **Reads only.** Web checks send nothing but read requests, to the one host you allowed. Nuclei templates that send data, upload files or run commands are sorted out before each scan.
+- **Some doors stay shut.** Private addresses are off until you turn them on. Cloud metadata addresses are always off.
+- **Keeps secrets secret.** Found passwords are never stored, only where they are.
+- **Never runs your code**, and never loads a scanned repository's own Git settings.
+- **AI is optional and off.** It explains findings, cannot add any to the list, and never sees your code or your addresses.
+
+A scan is still traffic. Tell whoever runs the site first. Details: [docs/security.md](docs/security.md).
+
+## Install
+
+**With Docker**, all six scanners included:
 
 ```sh
-cp .env.example .env            # then set POSTGRES_PASSWORD
+git clone https://github.com/ravu63/unisec.git
+cd unisec
+cp .env.example .env            # then set POSTGRES_PASSWORD in it
 docker compose up -d --build
 docker compose run --rm api unisec user-add yourname --role admin
 ```
 
-Open <http://localhost:3000>. The dashboard is published on this machine only. For access from elsewhere, put a reverse
-proxy with HTTPS in front of port 3000: the session cookie is not sent over plain HTTP except to localhost.
+Open <http://localhost:3000>. That was it.
 
-The command line works in the same stack: `docker compose exec worker unisec findings`. Use `api` instead of `worker` for
-`unisec explain`: only that container gets the AI key.
+It listens on this machine only. For access from elsewhere, put a reverse proxy with HTTPS in front: the login cookie does not travel over plain HTTP.
 
-## Start without Docker
+<details>
+<summary><strong>Without Docker</strong></summary>
 
-Needs Python 3.12+, [uv](https://docs.astral.sh/uv/) and Node 24+. Without further settings, unisec uses a SQLite file
-and runs scans inside the API process.
+Needs Python 3.12+, [uv](https://docs.astral.sh/uv/) and Node 24+. Uses a SQLite file and needs no Redis.
 
 ```sh
 cd backend
 uv sync
 uv run unisec user-add yourname --role admin
-uv run uvicorn unisec.api:app          # http://127.0.0.1:8000
+uv run uvicorn unisec.api:app
 ```
+
+In a second terminal:
 
 ```sh
 cd frontend
 npm ci
-npm run dev                            # http://localhost:3000
+npm run dev
 ```
 
-## Command line
+</details>
 
-```sh
-unisec asset-add web https://app.example.com/ --authorization "Ticket SEC-42, approved by the app owner"
-unisec asset-add network 203.0.113.10 --ports 22,80,443 --authorization "Ticket SEC-42, approved by operations"
-unisec asset-add code ./my-project --authorization "Our own repository"
-unisec asset-add cloud ./infrastructure --authorization "Our own Terraform files"
-unisec asset-add cloud aws:123456789012 --authorization "Our own AWS account, approved by the owner"
+## Commands
 
-unisec scan 1 --fail-on high           # exit code 2 if a high or critical finding is open: useful in CI
-unisec findings --severity critical --severity high
-unisec report report.pdf --asset-id 1  # or .json, .csv
-unisec suggest 1                       # what to do first, step by step
-unisec explain 17                      # AI explanation, if configured
-```
+Everything the dashboard does, without the dashboard. In Docker, put `docker compose exec worker` in front.
 
-## Tests
+| Command | What it does |
+|---|---|
+| `unisec asset-add code ./my-project --authorization "Our own repository"` | Register something to scan, and who allowed it. Also `web`, `network`, `cloud` |
+| `unisec scan 1` | Scan it now |
+| `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
+| `unisec suggest 1` | What to do first |
+| `unisec findings --severity critical` | Search the findings |
+| `unisec status 17 false_positive` | Overrule the inspector |
+| `unisec report report.pdf --asset-id 1` | A report, plan first. Also `.json` and `.csv` |
+| `unisec revoke 1` | Take the permission back |
 
-```sh
-cd backend
-uv run pytest
-uv run ruff check .
-```
+All commands, settings and the API: [docs/reference.md](docs/reference.md).
 
-Tests use local fixtures only and contact no external host. Each scanner has its own test file. The tests that run the
-real Semgrep and Checkov are skipped when those tools are not installed. CI also builds the images, starts the
-stack and runs web, network, code and cloud scans in it against weak test targets (`.github/stack-test`).
+## FAQ
+
+**Can it scan a site I do not own?**
+It will ask who allowed that. So will the police.
+
+**Will it break my website?**
+It only reads. A website that changes when somebody reads it was already broken, but scan a test copy first if you are not sure.
+
+**Nothing found. Am I safe?**
+You are safe from what it checks. It does not log in to your site, does not follow links beyond the start page, and does not understand your business rules. A password reset that forgets to check the code looks fine to every scanner.
+
+**Why does a website take so long?**
+About 8,000 polite requests, 25 per second. Impolite would be faster.
+
+**It found something that is not a problem.**
+Mark it as a false positive. It remembers.
+
+**Do I need an AI key?**
+No. The to-do list is made without one.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): how a scan runs, the data model, adding a check
-- [Scanners](docs/scanners.md): what each module checks, what it sends, what it cannot see
-- [Security](docs/security.md): authorisation, target limits, AI privacy, deployment checklist
-- [Reference](docs/reference.md): settings, command line, API
+- [Scanners](docs/scanners.md): what each check looks for, and what it cannot see
+- [Security](docs/security.md): permission, limits, privacy, deployment checklist
+- [Reference](docs/reference.md): settings, commands, API
+- [Architecture](docs/architecture.md): how a scan runs, adding a check
 - [AWS read-only policy](docs/aws-readonly-policy.json)
 
-## Third-party software
+Tests: `uv run pytest` in `backend`. They contact no outside host. The full stack is built and scanned on every change.
 
-All libraries and tools are open source and are downloaded at install or build time; none of their code is in this
-repository. Points for the owner to decide:
+## License
 
-- This project has no licence file yet. Until the owner chooses one, others have no right to use the code.
-- Nmap uses the Nmap Public Source License. Using it is free. Read its terms before you give an image that contains it to
-  others.
-- `psycopg` is LGPL-licensed, as is the `cvss` library. Both are used unmodified.
-- The dashboard uses Meta's Astryx components (MIT, in beta) and the Figtree font (SIL Open Font License).
-- Semgrep's registry rule packs have their own licence, so unisec ships only rules written for it.
+Not chosen yet. Until there is one, you may read the code but not use or share it.
+
+The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
 
 This product uses data from the NVD API but is not endorsed or certified by the NVD.

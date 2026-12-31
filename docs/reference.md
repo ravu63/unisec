@@ -38,7 +38,7 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `scans` | Scan history |
 | `findings` | Search: `--asset-id`, `--scan-id`, `--kind`, `--severity`, `--status`, `--q`, `--limit` |
 | `status FINDING STATUS` | Change a status. `--note` |
-| `report FILE` | Export to `.pdf`, `.json` or `.csv` |
+| `report FILE` | Export to `.pdf` (with the plan of `suggest`), `.json` or `.csv` |
 | `suggest ASSET` | What to do about the findings, step by step |
 | `explain FINDING` | AI explanation |
 | `user-add NAME` | Create a dashboard user. `--role viewer\|analyst\|admin` |
