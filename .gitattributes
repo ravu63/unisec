@@ -1,0 +1,2 @@
+# Shell scripts inside the Dockerfiles break if Windows checks them out with CRLF
+* text=auto eol=lf
