@@ -89,6 +89,10 @@ def main():
         time.sleep(5)
     problems += [f"scan {i} of {s[1]} did not finish" for i, s in ids.items()]
 
+    log = subprocess.run(["docker", "compose", "logs", "target"], check=True, capture_output=True, text=True).stdout
+    problems += [f"the web scan sent something other than a read: {line}" for line in log.splitlines()
+                 if "NOT A READ" in line and "OPTIONS" not in line][:20]
+
     if not call("/report?fmt=pdf").startswith(b"%PDF"):
         problems.append("the PDF report is not a PDF")
     if problems:

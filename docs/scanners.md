@@ -15,10 +15,15 @@ Target: an `http://` or `https://` URL.
 | `exposed-files` | `.git`, `.env`, backups, debug pages and similar, confirmed by their content |
 | `cors` | Any origin accepted |
 | `input-handling` | Input returned without encoding, database errors caused by a quote, open redirects |
-| `nuclei` | Known vulnerabilities from the Nuclei templates |
+| `nuclei` | Known vulnerabilities and exposed files, from the Nuclei templates that only read |
 
 Limits: `input-handling` reads the links and GET forms of the start page only, does not crawl, and skips addresses that
 look as if they change something, such as `delete` or `logout`. Pages behind a login are not tested.
+
+**Nuclei takes time and is visible.** It sends about 8,000 requests, at most 25 per second: at least five minutes, and up to
+an hour on a slow site. After an hour it is stopped and the check ends as `error`. Only about half of the matching
+templates are used, because the others send data, upload files or run commands on the target. Many checks for remote code
+execution are among those, so a clean result does not rule that out. Compare versions with the `cve` check of a network scan.
 
 ## Network (`scanners/network.py`)
 
@@ -32,7 +37,8 @@ Target: a host name, an address, or a range of up to 16 addresses. Without `--po
 | `cve` | NVD entries for the detected version, at most 25 per service |
 
 With Nmap installed, it finds the services; otherwise unisec connects and reads the greeting itself, which recognises
-fewer versions.
+fewer versions. Nmap and the NVD use different names for some products. unisec translates the common ones; for the rest,
+`cve` can miss entries.
 
 Limits: TCP only. CVEs are matched by the version a service reports. Linux distributions often fix a flaw without changing
 that version, so confirm these findings against the installed package.

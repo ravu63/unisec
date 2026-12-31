@@ -2,6 +2,7 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md"] # the Docker job takes several minutes
   pull_request:
 permissions:
   contents: read

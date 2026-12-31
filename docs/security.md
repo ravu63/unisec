@@ -22,9 +22,15 @@
 
 ## Safe scanning
 
-Web checks send GET requests only, to the same host, at a low rate. Input checks use harmless markers. Nuclei runs without
-templates tagged as denial of service, intrusive, fuzzing, brute force or default logins, without callbacks to outside
-servers, and at most 25 requests per second. Nmap runs without scripts. No check logs in, writes or deletes anything.
+Web checks send only read requests (`GET`, `HEAD`, `OPTIONS`), only to the authorised host. Input checks use harmless
+markers. Nmap runs without scripts. No check logs in.
+
+Every Nuclei template is read before a scan and used only if all its requests are reads to the target. Templates that send
+data, run commands, upload files, use other protocols or contact other servers are left out, as are those tagged as denial
+of service, intrusive, brute force or similar. Nuclei sends at most 25 requests per second.
+
+A read should not change anything, but a badly built application can break that rule. Scan a test copy first if you are not
+sure.
 
 A scan is still traffic: it appears in logs and may trigger alarms. Tell the operators first.
 

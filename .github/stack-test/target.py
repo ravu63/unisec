@@ -30,6 +30,11 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def send_error(self, code, *args, **kw):
+        if code == 501:  # any method but GET and HEAD; run.py fails when it finds this line
+            print("NOT A READ:", self.command, self.path, flush=True)
+        super().send_error(code, *args, **kw)
+
     def log_message(self, *_):
         pass
 

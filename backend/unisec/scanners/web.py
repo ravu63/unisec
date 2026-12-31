@@ -1,17 +1,21 @@
-"""Web checks. Safe by design: GET only, same host only, few requests, no payload that could change data."""
+"""Web checks. Safe by design: read requests to one host only, no payload that could change data."""
 import contextlib
 import http.client
 import json
 import re
 import socket
 import ssl
+import tempfile
 import time
 from dataclasses import dataclass
 from functools import lru_cache
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
-from .. import targets, tools
+import yaml
+
+from .. import config, targets, tools
 from ..schema import CheckSkipped, Finding
 
 TIMEOUT = 10
@@ -352,11 +356,59 @@ def inputs(c: Client, home: Response) -> list[Finding]:
     return out
 
 
+READS = {"GET", "HEAD", "OPTIONS"}
+# These can harm the target even with GET, or need a login we do not have.
+NUCLEI_SKIP = ("dos,intrusive,fuzz,fuzzing,brute-force,default-login,oast,rce,file-upload,fileupload,authenticated,"
+               "time-based-sqli,account-takeover,privesc,register,osint,token-spray")
+# GET requests that run a command, remove something, or make the target call an outside server.
+NOT_A_READ = re.compile(r"interact\.sh|[?&](?:cmd|command|exec|system)=|delete|reboot|shutdown|reset|logout", re.IGNORECASE)
+
+
+def only_reads(template: dict) -> bool:
+    """True if the template sends nothing but read requests, and only to the target. Anything unclear is refused."""
+    if template.get("self-contained") or not isinstance(template.get("http"), list):
+        return False
+    if template.keys() & {"code", "javascript", "tcp", "network", "headless", "dns", "websocket", "workflows"}:
+        return False
+    for r in template["http"]:
+        if r.get("unsafe") or r.get("race") or r.get("body") or r.get("fuzzing"):
+            return False
+        if str(r.get("method", "GET")).upper() not in READS:
+            return False
+        if any(not str(p).startswith(("{{BaseURL}}", "{{RootURL}}")) for p in r.get("path") or []):
+            return False
+        if NOT_A_READ.search(f"{r.get('path')} {r.get('raw')}"):
+            return False
+        for raw in r.get("raw") or []:
+            first = next((x for x in str(raw).splitlines() if x.strip() and not x.startswith("@")), "").split()
+            if len(first) < 2 or first[0] not in READS or not first[1].startswith(("/", "{{BaseURL}}", "{{RootURL}}", "{{path}}")):
+                return False
+    return True
+
+
+@lru_cache(maxsize=1)
+def safe_templates() -> list[str]:
+    root = Path(config.ENV("NUCLEI_TEMPLATES_DIR") or Path.home() / "nuclei-templates") / "http"
+    out = []
+    for p in root.rglob("*.yaml"):
+        with contextlib.suppress(OSError, ValueError, yaml.YAMLError, AttributeError, TypeError):
+            if only_reads(yaml.load(p.read_text("utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))):
+                out.append(str(p))
+    return out
+
+
 def nuclei(c: Client) -> list[Finding]:
-    # -ni: no callbacks to third-party servers. Tags that could harm or brute-force the target are excluded.
-    out = tools.run("nuclei", "-u", c.url, "-jsonl", "-silent", "-duc", "-ni", "-dr", "-rl", "25", "-c", "10",
-                    "-timeout", "8", "-etags", "dos,intrusive,fuzz,fuzzing,brute-force,default-login,oast",
-                    "-severity", "low,medium,high,critical", "-omit-raw", ok=(0,), timeout=1500)
+    if not tools.available("nuclei"):
+        raise CheckSkipped("nuclei is not installed")
+    if not (templates := safe_templates()):
+        raise CheckSkipped("no nuclei templates found: run nuclei -update-templates")
+    with tempfile.TemporaryDirectory() as d:
+        chosen = Path(d, "templates.txt")
+        chosen.write_text("\n".join(templates), "utf-8")
+        # -ni: no callbacks to third-party servers. The time limit leaves room for sites that answer slowly.
+        out = tools.run("nuclei", "-u", c.url, "-t", str(chosen), "-jsonl", "-silent", "-duc", "-ni", "-dr", "-rl", "25",
+                        "-c", "10", "-timeout", "8", "-etags", NUCLEI_SKIP, "-severity", "low,medium,high,critical",
+                        "-omit-raw", ok=(0,), timeout=3600)
     return parse_nuclei(out)
 
 
