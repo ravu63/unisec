@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from . import ai, auth, config, engine, reports, service
+from . import advice, ai, auth, config, engine, reports, service
 from .db import Asset, Audit, FindingRow, Scan, User, init_db, session
 from .schema import Kind, Severity, Status
 from .service import Problem
@@ -184,6 +184,12 @@ def start_scan(body: NewScan, user: Analyst, db: Db, background: BackgroundTasks
 def findings(_u: Viewer, db: Db, page: Annotated[Page, Query()]):
     rows, total = service.list_findings(db, **page.model_dump())
     return {"total": total, "items": [service.finding_dict(f) for f in rows]}
+
+
+@app.get("/api/suggestions")
+def suggestions(_u: Viewer, db: Db, filters: Annotated[Filters, Query()]):
+    rows, _ = service.list_findings(db, limit=service.MAX_ROWS, **filters.model_dump())
+    return advice.suggest(rows)
 
 
 @app.patch("/api/findings/{finding_id}")

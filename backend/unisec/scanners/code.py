@@ -91,7 +91,7 @@ ASSIGNED = re.compile(r"(?i)(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[
                       r"(?:['\"]([^'\"\s]{8,})['\"]|([^\s'\"#;,(){}\[\]]{12,})\s*$)")
 # "next_token", and settings.db_password without quotes: names, not values
 NAME = re.compile(r"[A-Za-z]+(?:_[A-Za-z]+)+|[A-Za-z_]\w*(?:\.\w+)+")
-PLACEHOLDER = re.compile(r"(?i)example|change.?me|placeholder|your[ _-]|xxx|dummy|<.*>|\$\{|\{\{|process\.env|os\.environ|getenv")
+PLACEHOLDER = re.compile(r"(?i)\*\*\*|example|change.?me|placeholder|your[ _-]|xxx|dummy|<.*>|\$\{|\{\{|process\.env|os\.environ|getenv")
 
 
 def _entropy(s: str) -> float:
@@ -178,7 +178,7 @@ DATA_FILE = re.compile(r"(?i)\.(?:db|sqlite3?|mdb|kdbx|dump)$")
 
 def history(root: Path) -> Iterator[Finding]:
     """Secrets and databases in any commit of any branch. What the files contain today is left to the other checks."""
-    current = {value for path, text in tools.files(root) for line in text.splitlines() if len(line) <= 2000
+    current = {(value, redact(line)) for path, text in tools.files(root) for line in text.splitlines() if len(line) <= 2000
                for _, value in secrets_in(line)}
     leaks: dict[tuple[str, str, str], dict] = {}
     data: dict[str, dict] = {}
@@ -200,7 +200,7 @@ def history(root: Path) -> Iterator[Finding]:
         elif line.startswith("+") and len(line) <= 2000 and Path(path).name not in LOCKFILES \
                 and not tools.SKIP_DIRS & set(Path(path).parts):
             for name, value in secrets_in(line[1:])[:1]:
-                if value not in current:
+                if (value, redact(line[1:])) not in current:
                     seen = leaks.setdefault((name, path, redact(line[1:])), {"last": commit, "values": set()})
                     seen["first"] = commit
                     seen["values"].add(value)
@@ -210,8 +210,8 @@ def history(root: Path) -> Iterator[Finding]:
             rule_id="history.secret", title=f"{name} in Git history", severity="high", cwe="CWE-798",
             location=f"{path} (commit {seen['first'].split()[0]})", dedup_key=f"history|{name}|{path}|{shown}",
             evidence=f"{shown} ({n} different value{'s' * (n > 1)}, {_span(seen)})",
-            description="The current files no longer contain this credential, but everyone who can read the repository "
-                        "can still read it in an older commit.",
+            description="This line is no longer in the files, but everyone who can read the repository can still read it "
+                        "in an older commit.",
             remediation="Revoke the credential first: assume it was copied. Then remove it from the history, for example "
                         "with git filter-repo, and force-push all branches.")
     for path, seen in data.items():

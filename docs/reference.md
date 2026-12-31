@@ -39,11 +39,12 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `findings` | Search: `--asset-id`, `--scan-id`, `--kind`, `--severity`, `--status`, `--q`, `--limit` |
 | `status FINDING STATUS` | Change a status. `--note` |
 | `report FILE` | Export to `.pdf`, `.json` or `.csv` |
+| `suggest ASSET` | What to do about leaked credentials, step by step |
 | `explain FINDING` | AI explanation |
 | `user-add NAME` | Create a dashboard user. `--role viewer\|analyst\|admin` |
 | `init-db` | Create the tables |
 
-`scan`, `assets`, `scans` and `findings` accept `--json`. Exit codes: 0 success, 1 error or failed scan, 2 wrong usage or
+`scan`, `assets`, `scans`, `findings` and `suggest` accept `--json`. Exit codes: 0 success, 1 error or failed scan, 2 wrong usage or
 `--fail-on` reached.
 
 ## API
@@ -54,6 +55,7 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 |---|---|
 | `GET /api/health`, `POST /api/login`, `POST /api/logout` | none |
 | `GET /api/me`, `/api/summary`, `/api/assets`, `/api/scans`, `/api/scans/{id}`, `/api/findings` | viewer |
+| `GET /api/suggestions` | viewer |
 | `GET /api/report?fmt=pdf\|json\|csv` | viewer |
 | `POST /api/assets`, `PATCH /api/assets/{id}` | analyst |
 | `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |
@@ -61,5 +63,5 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 | `POST /api/findings/{id}/explain`, `POST /api/ai/summary` | analyst |
 | `GET /api/audit`, `GET`, `POST /api/users`, `DELETE /api/users/{name}` | admin |
 
-`/api/findings` and `/api/report` accept `asset_id`, `scan_id`, `kind`, `severity`, `status` and `q`. `severity` and
+`/api/findings`, `/api/suggestions` and `/api/report` accept `asset_id`, `scan_id`, `kind`, `severity`, `status` and `q`. `severity` and
 `status` may be repeated. Errors have the form `{"detail": "message"}`.

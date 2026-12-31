@@ -17,6 +17,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { api, KINDS, label, SEVERITIES, STATUSES, useApi, when, type Asset, type Finding } from "@/lib/api";
 import { useMe } from "../shell";
 import { Failure, Input, options, PlainLink, Select, Soft, Tag } from "../ui";
+import { Plans } from "./plans";
 
 const SIZE = 50;
 const FILTERS = ["q", "severity", "status", "kind", "asset_id", "scan_id"];
@@ -91,6 +92,7 @@ function Findings() {
           </VStack>
         </Card>
       )}
+      {data && <Plans query={String(filters)} items={data.items} />}
       <VStack gap={2}>{data?.items.map((f) => <Item key={f.id} f={f} me={me} reload={reload} />)}</VStack>
       {data && data.total > SIZE && <Pagination page={offset / SIZE + 1} pageSize={SIZE} totalItems={data.total} onChange={go} variant="count" />}
     </>

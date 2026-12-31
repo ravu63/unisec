@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 from sqlalchemy import select
 
-from . import ai, auth, engine, reports, service
+from . import advice, ai, auth, engine, reports, service
 from .db import Asset, FindingRow, Scan, init_db, session
 from .schema import SEVERITIES
 
@@ -91,6 +91,8 @@ def scan(asset_id: int, as_json: Json = False,
             raise service.Problem(f"Scan failed: {s.error}")
         rows, _ = service.list_findings(db, limit=service.MAX_ROWS, scan_id=scan_id)
         show([service.finding_dict(f) for f in rows], ["id", "severity", "status", "title", "location"], as_json)
+        if any(advice.is_leak(f) and f.status in ("open", "acknowledged") for f in rows):
+            typer.secho(f"Leaked credentials found. What to do now: unisec suggest {asset_id}", fg="yellow", err=True)
         bad = SEVERITIES[:SEVERITIES.index(fail_on) + 1] if fail_on else []
         if any(f.severity in bad and f.status in ("open", "acknowledged") for f in rows):
             raise typer.Exit(2)
@@ -144,6 +146,25 @@ def report(output: Annotated[Path, typer.Argument(help="File ending in .pdf, .js
         service.audit(db, actor(), "report.export", fmt, **chosen)
         db.commit()
     typer.echo(f"Wrote {len(rows)} findings to {output}")
+
+
+@app.command()
+def suggest(asset_id: int, as_json: Json = False):
+    """Show what to do about leaked credentials, step by step."""
+    with session() as db:
+        service.get(db, Asset, asset_id)
+        plans = advice.suggest(service.list_findings(db, limit=service.MAX_ROWS, asset_id=asset_id)[0])
+    if as_json:
+        typer.echo(json.dumps(plans, indent=2, ensure_ascii=False))
+        return
+    if not plans:
+        typer.echo("No unresolved leaks.")
+    for plan in plans:
+        for n, s in enumerate(plan["steps"], 1):
+            typer.secho(f"\n{n}. {s['title']}", bold=True)
+            typer.echo("   " + "\n   ".join(filter(None, [s["text"], s["link"], *(f"- {p}" for p in s["places"])])))
+            for c in s["code"]:
+                typer.echo(f"\n--- {c['name']} ---\n{c['content']}")
 
 
 @app.command()

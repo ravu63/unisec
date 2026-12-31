@@ -101,6 +101,7 @@ def test_credentials_are_found_and_hidden(line):
 @pytest.mark.parametrize("line", [
     "app.config['MAIL_PASSWORD'] = os.environ['MAIL_PASSWORD']",
     "app.config['SECRET_KEY'] = '[YOUR KEY]'",
+    "app.config['SECRET_KEY'] = '***REMOVED***'",
     'args = {"input_token": "next_token"}',
     "password = settings.database_password2",
     'url = "postgresql://scott:tiger@localhost/test"',
@@ -154,6 +155,11 @@ def test_history(old_repo):
     text = json.dumps([f.model_dump() for f in found.values()])
     assert "k9!vQ2x" not in text
     assert AWS_KEY not in text
+
+
+def test_history_reports_other_spellings_of_a_secret_that_is_still_there(old_repo):
+    commit(old_repo, "live.py", "db = {'password': 'k9!vQ2x-still-here'}\n")
+    assert "live.py" in {f.location.split(" (")[0] for f in code.history(old_repo)}
 
 
 def test_history_runs_nothing_from_the_repository(old_repo):

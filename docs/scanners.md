@@ -67,6 +67,14 @@ top directory of the repository, and misses secrets added only while resolving a
 
 No check understands an application's logic, such as a password reset that forgets to verify a code. Review that by hand.
 
+### After a leak is found
+
+The findings page and `unisec suggest ASSET` show an ordered plan: which credential to replace and where, then how to clean
+the files and the Git history. It is made from the findings alone, without the AI assistant. unisec does not store the
+credentials, so the plan finds them in the history by the text around them. It prints commands but never runs them.
+
+The plan covers credentials and committed databases. Other findings carry their own advice.
+
 ## Cloud (`scanners/cloud.py`)
 
 Target: a directory or git URL with configuration files, or `aws:<account id>`.

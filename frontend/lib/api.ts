@@ -11,6 +11,8 @@ export type Asset = { id: number; name: string; kind: string; target: string; po
 export type Scan = { id: number; asset_id: number; asset: string; kind: string; status: string; requested_by: string; error: string | null; checks: Record<string, string>; finding_count: number; created_at: string; finished_at: string | null };
 export type Finding = { id: number; title: string; severity: string; status: string; asset: string; kind: string; location: string; cve: string | null; cwe: string | null; cvss: number | null; description: string; remediation: string; evidence: string; references: string[]; source: string; first_seen: string; last_seen: string };
 
+export type Plan = { asset_id: number; asset: string; leaks: number; steps: { title: string; text: string; places: string[]; link: string | null; code: { name: string; content: string }[] }[] };
+
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method,

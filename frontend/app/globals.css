@@ -6,3 +6,4 @@
 /* Scanner output keeps its line breaks, and long paths wrap instead of widening the page. */
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wrap { overflow-wrap: anywhere; }
+.places { margin: 0; padding-inline-start: 20px; list-style: disc; }
