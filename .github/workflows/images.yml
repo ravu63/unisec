@@ -1,0 +1,58 @@
+# Ready-made images. They are published only for a version tag such as v0.3.0; everything else just tries the build.
+name: images
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: [backend/Dockerfile, backend/locks/**, frontend/Dockerfile, .github/workflows/images.yml]
+  pull_request:
+    paths: [backend/Dockerfile, backend/locks/**, frontend/Dockerfile, .github/workflows/images.yml]
+permissions:
+  contents: read
+
+jobs:
+  try:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --build-arg NMAP= --tag backend backend
+      - name: Works without Nmap, and does not contain it
+        run: |
+          docker run --rm --read-only --tmpfs /tmp backend sh -ec '
+            if command -v nmap || dpkg -s nmap; then echo "Nmap is in the image"; exit 1; fi
+            semgrep --version; checkov --version; nuclei -version; gitleaks version; osv-scanner --version
+            export DATABASE_URL=sqlite:////tmp/x.db UNISEC_ALLOW_PRIVATE=1 UNISEC_OFFLINE=1
+            python -m http.server 8099 --bind 127.0.0.1 >/dev/null 2>&1 &
+            sleep 2
+            unisec asset-add network 127.0.0.1 --ports 8099 --authorization "Server started by this test"
+            unisec scan 1 | grep 8099'
+
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SOURCE: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Name the images after the version in the code
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$version\"" backend/pyproject.toml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PLACE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+      - run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+        env: { TOKEN: "${{ github.token }}" }
+      - name: A published version never changes
+        run: |
+          for name in backend web; do
+            if docker manifest inspect "$PLACE/unisec-$name:$VERSION"; then echo "::error::$name $VERSION exists already"; exit 1; fi
+          done
+      - run: docker build --build-arg NMAP= --label "$SOURCE" --tag "$PLACE/unisec-backend:$VERSION" backend
+      - run: docker build --label "$SOURCE" --tag "$PLACE/unisec-web:$VERSION" frontend
+      - run: docker push "$PLACE/unisec-backend:$VERSION" && docker push "$PLACE/unisec-web:$VERSION"

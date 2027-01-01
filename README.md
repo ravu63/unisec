@@ -217,11 +217,13 @@ No. The to-do list is made without one.
 
 ## Documentation
 
+- [Report a flaw in unisec](SECURITY.md), privately
 - [Scanners](docs/scanners.md): what each check looks for, and what it cannot see
 - [Security](docs/security.md): permission, limits, privacy, deployment checklist
 - [GitHub](docs/github.md): the action, its settings and its limits
 - [Reference](docs/reference.md): settings, commands, API
 - [Architecture](docs/architecture.md): how a scan runs, adding a check
+- [Publishing](docs/publishing.md): new versions, ready-made images, raising the downloads
 - [AWS read-only policy](docs/aws-readonly-policy.json)
 
 Tests: `uv run pytest` in `backend`. They contact no outside host. The full stack is built and scanned on every change.
@@ -230,6 +232,6 @@ Tests: `uv run pytest` in `backend`. They contact no outside host. The full stac
 
 [MIT](LICENSE). Use it, change it, share it; keep the copyright notice.
 
-The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
+The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it; the images that this project publishes will not. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
 
 This product uses data from the NVD API but is not endorsed or certified by the NVD. Attack data comes from CISA's Known Exploited Vulnerabilities catalog and from EPSS by FIRST.

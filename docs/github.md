@@ -43,6 +43,7 @@ Outputs: `new` (number of reported problems) and `sarif` (file with all of them)
 - The code of a pull request is read, never executed or installed. The container has no extra rights, sees the repository
   read-only, and gets no secrets.
 - Names of files and texts from the repository are escaped, so that they cannot give orders to GitHub Actions.
+- The actions and images it downloads are fixed to exact copies.
 - Use a commit instead of `main` in `uses:`, so that only versions you have looked at run in your pipeline.
 
 ## Limits

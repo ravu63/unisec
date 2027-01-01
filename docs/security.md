@@ -1,5 +1,7 @@
 # Security
 
+Found a flaw in unisec itself? [How to report it](../SECURITY.md).
+
 ## Authorisation to scan
 
 - Registering an asset requires a statement of who authorised the scan and on what basis. It is stored with the user name
@@ -97,7 +99,7 @@ objects or change anything. Prefer temporary credentials. Do not use the AWS-man
 - [ ] Remote access goes through a reverse proxy with HTTPS that also limits requests per address.
 - [ ] `UNISEC_ALLOW_PRIVATE` is off unless internal scanning is intended.
 - [ ] The database volume is backed up.
-- [ ] Images are rebuilt regularly. Versions are pinned in `backend/Dockerfile`; raise them there.
+- [ ] Images are rebuilt regularly. All downloads are fixed to exact copies, so somebody has to [raise them](publishing.md).
 - [ ] The owner's accounts hold the repository, server, AWS and API keys.
 
 In the supplied `docker-compose.yml`, the containers drop their Linux capabilities, and all except the database have a
