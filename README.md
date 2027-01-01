@@ -98,6 +98,19 @@ docker compose run --rm api unisec user-add yourname --role admin
 
 Open <http://localhost:3000>. That was it.
 
+**Without building:** add these two lines to `.env`, and replace the `up` command.
+
+```sh
+UNISEC_IMAGES=ghcr.io/ravu63/
+UNISEC_VERSION=0.2.0
+```
+
+```sh
+docker compose pull && docker compose up -d --no-build
+```
+
+The ready-made images are for amd64 processors and come without Nmap ([why](docs/publishing.md#what-is-in-the-images)), so network scans recognise fewer versions.
+
 It listens on this machine only. For access from elsewhere, put a reverse proxy with HTTPS in front: the login cookie does not travel over plain HTTP.
 
 <details>
@@ -129,6 +142,8 @@ docker compose exec postgres pg_dump -U unisec unisec > backup.sql
 git pull
 docker compose up -d --build
 ```
+
+With ready-made images, raise `UNISEC_VERSION` in `.env` instead of building.
 
 ## While you sleep
 
@@ -232,6 +247,6 @@ Tests: `uv run pytest` in `backend`. They contact no outside host. The full stac
 
 [MIT](LICENSE). Use it, change it, share it; keep the copyright notice.
 
-The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it; the images that this project publishes will not. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
+The scanners and libraries have their own licences and are downloaded when you install; none of their code is in this repository. Read Nmap's licence before you pass on a Docker image that contains it; the images that this project publishes do not. `psycopg` and `cvss` are LGPL. Semgrep's own rule packs are not included.
 
 This product uses data from the NVD API but is not endorsed or certified by the NVD. Attack data comes from CISA's Known Exploited Vulnerabilities catalog and from EPSS by FIRST.

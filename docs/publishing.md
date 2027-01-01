@@ -4,13 +4,13 @@ For the owner of the repository. Nothing is published until you push a version t
 
 ## Once
 
-- [ ] Repository settings, Advanced Security: turn on **Private vulnerability reporting**. `SECURITY.md` points to it.
+- [x] Repository settings, Advanced Security: turn on **Private vulnerability reporting**. `SECURITY.md` points to it.
 
 ## Each version
 
 1. Raise the downloads that are old (below). Fixed copies do not get security updates by themselves.
 2. Set the same version in `backend/pyproject.toml`, `backend/uv.lock`, `backend/unisec/api.py`, `UA` in
-   `backend/unisec/scanners/web.py`, `frontend/package.json` and `frontend/package-lock.json`.
+   `backend/unisec/scanners/web.py`, `frontend/package.json` and `frontend/package-lock.json`, and raise `UNISEC_VERSION` in `README.md` and `.env.example`.
 3. Wait until all checks of that commit on `main` have passed.
 4. Tag it: `git tag v0.3.0 && git push origin v0.3.0`. The workflow `images` builds both images and publishes them as
    `ghcr.io/<owner>/unisec-backend:0.3.0` and `unisec-web:0.3.0`. It refuses a tag that differs from the version in the code, and
