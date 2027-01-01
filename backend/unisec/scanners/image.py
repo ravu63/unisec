@@ -1,6 +1,7 @@
 """Finished container images: outdated system packages. Reads the package list from the layers of the image, without Docker,
 without running anything and without writing the image to disk."""
 import contextlib
+import hashlib
 import http.client
 import json
 import posixpath
@@ -24,6 +25,8 @@ WANTED = re.compile(r"(?:etc|usr/lib)/os-release|var/lib/dpkg/status(?:\.d/[^/]+
 MAX_IMAGE = 5_000_000_000
 MAX_LIST = 50_000_000
 MAX_JSON = 4_000_000
+MAX_KEPT = 200_000_000  # of all files together
+MAX_ENTRIES = 1_000_000
 MINUTES = 20
 
 # Last day with free security updates (Debian: including LTS), from endoflife.date. Older ones than listed have ended too.
@@ -46,19 +49,30 @@ def checks(target: str) -> dict:
 
 # --- reading an image -----------------------------------------------------------------------------------------
 
+class _Entry(tarfile.TarInfo):
+    def _proc_member(self, tar):
+        # tarfile reads these headers into memory whatever size they claim
+        if self.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK) and self.size > MAX_JSON:
+            raise ValueError("the image contains an unusable header")
+        return super()._proc_member(tar)
+
+
 def read(target: str) -> dict[str, bytes]:
     """The few files of the finished image that describe its system."""
     files: dict[str, bytes] = {}
     for layer in _archive(target) if target.endswith(".tar") else _registry(target):
-        with tarfile.open(fileobj=layer, mode="r|*") as tar:
+        with tarfile.open(fileobj=layer, mode="r|*", tarinfo=_Entry) as tar:
             _apply(tar, files)
     return files
 
 
 def _apply(tar: tarfile.TarFile, files: dict[str, bytes]) -> None:
     """Put one layer on top of the files of the layers below. Nothing is unpacked to disk."""
-    gone, new = [], {}
-    for m in tar:
+    gone, new, kept = [], {}, sum(map(len, files.values()))
+    for n, m in enumerate(tar):
+        tar.members = []  # tarfile remembers every entry otherwise
+        if n > MAX_ENTRIES:
+            raise ValueError("the image has too many files")
         name = posixpath.normpath("/" + m.name).lstrip("/")
         folder, base = posixpath.split(name)
         if base == ".wh..wh..opq":  # this layer replaces the whole directory
@@ -67,8 +81,9 @@ def _apply(tar: tarfile.TarFile, files: dict[str, bytes]) -> None:
             path = posixpath.join(folder, base[4:])
             gone += [path + "/"] + [path] * (path in files)
         elif WANTED.fullmatch(name) and m.isfile():
-            if m.size > MAX_LIST:
-                raise ValueError(f"{name} is too large")
+            kept += m.size
+            if m.size > MAX_LIST or kept > MAX_KEPT:
+                raise ValueError("the package lists of the image are too large")
             new[name] = tar.extractfile(m).read()
     for k in [k for k in files if any(k == g or (k.startswith(g) and g[-1:] in ("", "/")) for g in gone)]:
         del files[k]
@@ -97,12 +112,21 @@ class _Limited:
     """A download that cannot go on forever. Small archives can unpack to enormous ones."""
 
     def __init__(self, r: http.client.HTTPResponse, end: float):
-        self.r, self.end = r, end
+        self.r, self.end, self.hash = r, end, hashlib.sha256()
 
     def read(self, n: int) -> bytes:
         if time.monotonic() > self.end:
             raise TimeoutError(f"reading the image took more than {MINUTES} minutes")
-        return self.r.read(n)
+        data = self.r.read(n)
+        self.hash.update(data)
+        return data
+
+    def check(self, digest: str) -> None:
+        """A download that broke off can look like a shorter archive."""
+        while self.read(1 << 20):
+            pass
+        if f"sha256:{self.hash.hexdigest()}" != digest:
+            raise ValueError("a part of the image did not arrive completely")
 
 
 @contextlib.contextmanager
@@ -152,19 +176,28 @@ def _registry(target: str) -> Iterator:
     scheme = "http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https"
     base, headers, end = f"{scheme}://{host}/v2/{repository}", {"Accept": ACCEPT}, time.monotonic() + MINUTES * 60
 
-    def manifest(name: str) -> dict:
+    @contextlib.contextmanager
+    def fetch(path: str) -> Iterator[http.client.HTTPResponse]:
         for attempt in range(2):
-            with _get(f"{base}/manifests/{name}", headers) as r:
-                if r.status == 200:
-                    return json.loads(r.read(MAX_JSON))
+            with _get(f"{base}/{path}", headers) as r:
+                # also in the middle of a large image: tokens live for a few minutes only
                 if r.status == 401 and not attempt and (token := _token(r.getheader("www-authenticate") or "", repository)):
                     headers["Authorization"] = f"Bearer {token}"
                     continue
                 if r.status in (401, 403, 404):
                     raise targets.TargetError("The image does not exist, or needs a login. For a private image, scan the file that "
                                               "docker save writes")
-                raise RuntimeError(f"the registry answered with HTTP {r.status}")
-        raise AssertionError
+                if r.status != 200:
+                    raise RuntimeError(f"the registry answered with HTTP {r.status}")
+                yield r
+                return
+
+    def manifest(name: str) -> dict:
+        with fetch(f"manifests/{name}") as r:
+            raw = r.read(MAX_JSON)
+        if DIGEST.fullmatch(name) and f"sha256:{hashlib.sha256(raw).hexdigest()}" != name:
+            raise ValueError("the registry sent another image than the one that was asked for")
+        return json.loads(raw)
 
     m = manifest(version)
     if m.get("mediaType") in INDEX or "manifests" in m:
@@ -181,10 +214,10 @@ def _registry(target: str) -> Iterator:
     if sum(x.get("size", 0) for x in layers) > MAX_IMAGE:
         raise ValueError("the image is larger than 5 GB")
     for x in layers:
-        with _get(f"{base}/blobs/{_digest(x)}", headers) as r:
-            if r.status != 200:
-                raise RuntimeError(f"the registry answered with HTTP {r.status} for a part of the image")
-            yield _Limited(r, end)
+        with fetch(f"blobs/{_digest(x)}") as r:
+            layer = _Limited(r, end)
+            yield layer
+            layer.check(x["digest"])
 
 
 def _digest(x: dict) -> str:

@@ -16,6 +16,7 @@ from . import web
 PLACES = ("openapi.json", "openapi.yaml", "swagger.json", "swagger.yaml", "api/openapi.json", "api/swagger.json", "v3/api-docs",
           "v2/api-docs", "api-docs", "swagger/v1/swagger.json", "api/v1/openapi.json", "docs/openapi.json")
 MAX_SPEC = 5_000_000
+MAX_PARTS = 1_000_000
 MAX_CALLS = 60  # shortcut: fixed limits like those for pages, make them a setting of the asset when somebody has a larger API
 MAX_PROBES = 40
 SECONDS = 300
@@ -27,6 +28,16 @@ PERSONAL = {"email", "emailaddress", "phone", "phonenumber", "mobile", "mobilenu
             "homeaddress", "streetaddress"}
 TRACE = re.compile(r"Traceback \(most recent call last\)|\bat [\w$.]+\([\w$]+\.(?:java|kt|scala):\d+\)|\bat .{1,200}\.(?:js|ts):\d+:\d+"
                    r"|\bat [\w.<>`]+\(.{0,200}\) in .{1,200}:line \d+|(?:Fatal error|Warning|Notice): .{1,200} on line \d+|goroutine \d+ \[")
+
+
+def _parts(x, known: dict[int, float]) -> float:
+    """Size of a description when written out. YAML can name a part many times, so that a few lines stand for billions."""
+    if not isinstance(x, (dict, list)):
+        return 1
+    if id(x) not in known:
+        known[id(x)] = float("inf")  # found again below itself: endless
+        known[id(x)] = 1 + sum(_parts(v, known) for v in (x.values() if isinstance(x, dict) else x))
+    return known[id(x)]
 
 
 class Stop(Exception):
@@ -65,6 +76,8 @@ def parse(text: str) -> dict | None:
         return None
     try:
         spec = json.loads(text) if text.lstrip().startswith("{") else yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+        if _parts(spec, {}) > MAX_PARTS:
+            return None
     except (ValueError, yaml.YAMLError, RecursionError):
         return None
     spec = _map(spec)
@@ -185,6 +198,8 @@ def check(c: web.Client, site: web.Site) -> list[Finding]:
         r = c.get(url)
         if r.status == 429:
             raise Stop("the site asked to slow down")
+        if r.status in web.NOT_NOW or (r.status >= 500 and not change):  # an outage is not a repair
+            raise ConnectionError(f"HTTP {r.status}")
         return r
 
     def trace(call: Call, r: web.Response, name="") -> None:
@@ -273,17 +288,28 @@ def _find(c: web.Client, site: web.Site) -> tuple[list[tuple[str, dict]], list[s
     base = web._origin(site.home.url) + quote(site.root)
     # the target itself can be the description
     places = [site.home.url, *linked[:5], *(base + p for p in PLACES)]
-    found, seen, missing = [], [], []
+    found, seen, missing, silent = [], set(), [], 0
     for url in dict.fromkeys(filter(None, map(site.inside, places))):
-        r = c.get(url, limit=MAX_SPEC)
-        spec = parse(r.body) if r.status == 200 else None
-        if spec and spec not in seen:
-            seen.append(spec)
+        try:
+            r = c.get(url, limit=MAX_SPEC)
+        except (OSError, http.client.HTTPException):
+            silent += 1
+            if silent >= 3:  # the site is gone, not only this address
+                break
+            continue
+        silent += r.status in web.NOT_NOW
+        spec = parse(r.body) if r.status == 200 and r.body not in seen else None
+        if spec:
+            seen.add(r.body)
             found.append((url, spec))
         elif r.status == 200 and len(r.body) >= MAX_SPEC - 1000:
             missing.append("an API description is too large")
         if len(found) == 3:
             break
+    if silent:
+        missing.append(f"{silent} places where a description could be gave no answer")
+    if not found and silent:
+        raise CheckPartial("; ".join(missing), [])
     if not found:
         raise CheckSkipped("no API description found. If there is one, register its address as an asset")
     return found, missing, set()

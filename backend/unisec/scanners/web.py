@@ -23,6 +23,7 @@ TIMEOUT = 10
 MAX_BODY = 500_000
 MAX_PARAMS = 30
 PAUSE = 0.05
+NOT_NOW = (429, 502, 503, 504)
 UA = "unisec/0.2 (authorised security scan)"
 
 
@@ -63,6 +64,13 @@ class Client:
         finally:
             conn.close()
 
+    def reach(self, url: str, headers: dict | None = None) -> Response:
+        """Like get(), but an answer that only says "not now" is a failure. Otherwise an outage would look like a repair."""
+        r = self.get(url, headers)
+        if r.status in NOT_NOW:
+            raise ConnectionError(f"the site answered with HTTP {r.status}")
+        return r
+
     def follow(self, url: str) -> Response:
         r = self.get(url)
         for _ in range(4):
@@ -87,7 +95,13 @@ def tls_context(verify: bool = True, only: ssl.TLSVersion | None = None) -> ssl.
 def checks(target: str, _ports: str | None = None):
     from . import api  # here, because it uses this module
     client = Client(target)
-    home = lru_cache(maxsize=1)(lambda: client.follow(client.url))
+
+    @lru_cache(maxsize=1)
+    def home() -> Response:
+        r = client.follow(client.url)
+        if r.status >= 500 or r.status in NOT_NOW:
+            raise ConnectionError(f"the start page answered with HTTP {r.status}")
+        return r
     site = lru_cache(maxsize=1)(lambda: Site(client, home()))
     yield {
         "headers": lambda: headers(home()),
@@ -255,20 +269,22 @@ EXPOSED = [
 
 
 def exposed(c: Client) -> list[Finding]:
-    out = []
+    out, missing = [], []
     for path, must, title, sev in EXPOSED:
         r = c.get(_origin(c.url) + path)
+        if r.status in NOT_NOW:
+            missing.append(path)
         if r.status == 200 and re.search(must, r.body):
             out.append(Finding(rule_id="web.exposed", title=title, severity=sev, cwe="CWE-538", location=r.url,
                                description=f"{path} can be read by anyone.", evidence=f"HTTP 200 for {path}",
                                remediation="Block the path in the web server or remove the file. "
                                            "Replace any credential it contained."))
-    return out
+    return _finish([f"no proper answer for {', '.join(missing)}"[:300]] if missing else [], out)
 
 
 def cors(c: Client, url: str) -> list[Finding]:
     origin = "https://unisec-check.invalid"
-    r = c.get(url, {"Origin": origin})
+    r = c.reach(url, {"Origin": origin})
     if r.get("access-control-allow-origin") != origin:
         return []
     cred = r.get("access-control-allow-credentials").lower() == "true"
@@ -322,10 +338,15 @@ def _links(r: Response) -> tuple[list[str], list[str]]:
     return list(full(p.urls)), list(full(p.forms))
 
 
-# GET should not change anything, but real applications break that rule. Short verbs count only as a whole word.
+# GET should not change anything, but real applications break that rule. Short verbs count as a whole word, at the start of a name
+# (clear-cache, clearCache) and as the second of two words (cache-clear). Better to miss a page than to start something.
+_VERBS = ("add|approve|reject|accept|decline|deny|grant|(?:de)?activate|enable|disable|publish|unpublish|archive|purge|clear|wipe|erase|flush|revoke"
+          "|(?:un)?install|upgrade|deploy|redeploy|save|update|create|merge|import|upload|submit|send|resend|invite|notify|run|exec|execute|invoke|trigger"
+          "|start|stop|restart|reboot|shutdown|kill|terminate|suspend|resume|sync|refresh|reload|rebuild|reindex|rotate|regenerate|vote|subscribe"
+          "|(?:un)?ban|(?:un)?block|(?:un)?lock|refund|charge|transfer|withdraw|mark|close|rename|move")
 RISKY = re.compile(r"log-?out|log-?off|sign-?out|delete|remove|destroy|drop|cancel|unsubscribe|reset|buy|pay|order|confirm|cart|checkout"
-                   r"|(?:^|[/?&=._])(?:add|approve|reject|(?:de)?activate|enable|disable|publish|archive|purge|clear|revoke|install"
-                   r"|save|update|create|submit|send|run|exec|execute|start|stop|restart|vote|subscribe|trigger|sync|flush|refresh|rotate|regenerate|invoke)(?:$|[/?&=._])", re.IGNORECASE)
+                   rf"|(?:^|[/?&=._])(?:{_VERBS})(?:$|[/?&=._-]|(?-i:(?<=[a-z])[A-Z]))"
+                   rf"|(?:^|/)[a-z0-9]+-(?:{_VERBS})(?:$|[/?])", re.IGNORECASE)
 NOT_A_PAGE = re.compile(r"\.(?:png|jpe?g|gif|webp|avif|svg|ico|css|js|map|woff2?|ttf|pdf|zip|gz|tgz|7z|rar|exe|msi|dmg|iso|apk|mp[34]|webm"
                         r"|mov|avi|wav|docx?|xlsx?|pptx?|csv)$", re.IGNORECASE)
 MAX_PAGES = 100  # shortcut: fixed limits, make them a setting of the asset when somebody has a larger site
@@ -473,10 +494,7 @@ def inputs(c: Client, site: Site) -> list[Finding]:
     def probe(url: str, name: str, value: str) -> Response:
         u = urlsplit(url)
         q = [(k, value if k == name else v) for k, v in parse_qsl(u.query, keep_blank_values=True)]
-        r = c.get(urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), "")))
-        if r.status == 429:
-            raise ConnectionError("asked to slow down")
-        return r
+        return c.reach(urlunsplit((u.scheme, u.netloc, u.path, urlencode(q), "")))
 
     def test(shape: str, name: str, url: str):
         path = urlsplit(url).path

@@ -15,6 +15,7 @@ from .schema import Component, Finding
 DEPS = "https://api.deps.dev/v3/systems"
 PYPI = "https://pypi.org/pypi"
 MAX_LOOKUPS = 1500
+MAX_FAILED = 10  # then the source is unreachable, and waiting for every package could take hours
 CLASSIFIERS = {"MIT License": "MIT", "Apache Software License": "Apache-2.0", "ISC License (ISCL)": "ISC",
                "Mozilla Public License 2.0 (MPL 2.0)": "MPL-2.0", "Python Software Foundation License": "PSF-2.0",
                "The Unlicense (Unlicense)": "Unlicense", "GNU Affero General Public License v3": "AGPL-3.0-only",
@@ -31,6 +32,8 @@ def look_up(found: list[Component]) -> list[str]:
     failed: list[str] = []
 
     def ask(part: Component) -> None:
+        if len(failed) >= MAX_FAILED:
+            return
         name, version = quote(_pypi_name(part.name) if part.type == "pypi" else part.name, safe=""), quote(part.version, safe="")
         try:
             r = c.get(f"{PYPI}/{name}/{version}/json" if part.type == "pypi"
@@ -44,7 +47,8 @@ def look_up(found: list[Component]) -> list[str]:
 
     with intel.client() as c, ThreadPoolExecutor(8) as pool:
         list(pool.map(ask, todo[:MAX_LOOKUPS]))
-    reasons = [f"no answer about the licence of {len(failed)} packages"] if failed else []
+    gave_up = len(failed) >= MAX_FAILED
+    reasons = [f"no answer about the licence of {len(failed)} packages" + ", so the rest was not looked up" * gave_up] if failed else []
     return reasons + ([f"looked up {MAX_LOOKUPS} of {len(todo)} licences"] if len(todo) > MAX_LOOKUPS else [])
 
 

@@ -1,5 +1,6 @@
 """Scanning an API by its own description."""
 import json
+import time
 
 import yaml
 from sqlalchemy import select
@@ -124,3 +125,29 @@ def test_repaired_address_is_closed(start):
     assert status() == ("ok", ["open"])
     s.pages["/a"] = 401
     assert status() == ("ok", ["fixed"])
+
+
+def test_one_silent_place_does_not_end_the_check(start, monkeypatch):
+    s = start({"/": "x", "/openapi.json": answer({"openapi": "3.0.0", "security": LOGIN, "paths": {"/a": op()}}), "/a": answer({"a": 1})})
+    get = web.Client.get
+
+    def drops(self, url, *a, **kw):
+        if url.endswith(("/v3/api-docs", "/swagger.yaml")):
+            raise ConnectionResetError
+        return get(self, url, *a, **kw)
+    monkeypatch.setattr(web.Client, "get", drops)
+    found, reason = scan(s)
+    assert ("web.api.no-login", "a") in found
+    assert reason == "2 places where a description could be gave no answer"
+
+
+def test_few_lines_that_stand_for_billions():
+    grow = "".join(f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]\n" for i in range(1, 60))
+    merge = "".join(f"b{i}: &b{i}\n  <<: [*b{i - 1}, *b{i - 1}]\n" for i in range(1, 60))
+    head = "openapi: 3\npaths: {}\n"
+    began = time.monotonic()
+    assert api.parse(head + "a0: &a0 [x, x]\n" + grow) is None
+    assert api.parse(head + "b0: &b0 {x: 1, y: 2}\n" + merge)  # the YAML library deals with these
+    assert api.parse(head + "a: &a [*a]\n") is None
+    assert time.monotonic() - began < 20
+    assert api.parse(head + "a: &a {x: 1}\nb: {<<: *a}\nc: *a\n")["b"] == {"x": 1}  # ordinary use stays possible

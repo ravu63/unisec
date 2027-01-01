@@ -244,3 +244,64 @@ def test_plan_has_one_step_for_an_image():
     [plan] = advice.suggest([row("a==1", 1), row("b==1", 2), row("b==1", 3)])
     assert [s["title"] for s in plan["steps"]] == ["Rebuild app:1 with updated system packages", "Scan again"]
     assert plan["steps"][0]["code"][0]["content"] == "b 1: 2\na 1: 1"
+
+
+def test_token_that_expires_halfway(registry):
+    registry.push("1", BASE, TOP)
+    seen = []
+    handle = Registry.do_GET
+
+    def expires(self):
+        if "/blobs/" in self.path and self.headers.get("Authorization"):
+            seen.append(self.path)
+            if len(seen) == 2:  # the second layer finds the token too old
+                del self.headers["Authorization"]
+        handle(self)
+    registry.RequestHandlerClass = type("Expiring", (Registry,), {"do_GET": expires})
+    assert image.read(registry.url.removeprefix("http://") + "/app:1")["var/lib/dpkg/status"] == STATUS
+    assert len([p for p, _ in registry.asked if p.startswith("/token")]) == 2
+
+
+def test_cut_off_download(registry):
+    files = {f"var__lib__dpkg__status.d__p{i}": hashlib.sha256(bytes([i])).hexdigest().encode() * 8 for i in range(100)}
+    registry.push("1", BASE, layer(**files))
+    name = registry.url.removeprefix("http://") + "/app:1"
+    assert len(image.read(name)) == 102
+    digest, whole = max(registry.blobs.items(), key=lambda x: len(x[1]))
+    for cut in range(len(whole) // 2, len(whole), 97):
+        registry.blobs[digest] = whole[:cut]
+        with pytest.raises((ValueError, tarfile.TarError, EOFError)):
+            image.read(name)
+
+
+def test_digest_in_the_name_is_checked(registry):
+    registry.push("1", BASE)
+    digest = next(k for k in registry.manifests if k.startswith("sha256"))
+    name = registry.url.removeprefix("http://") + "/app@" + digest
+    assert image.read(name)
+    registry.manifests[digest] += b" "
+    with pytest.raises(ValueError, match="another image"):
+        image.read(name)
+
+
+def test_hostile_archives_cannot_fill_the_memory(monkeypatch):
+    monkeypatch.setattr(image, "MAX_KEPT", 1000)
+
+    def apply(raw):
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r|*", tarinfo=image._Entry) as t:
+            files = {}
+            image._apply(t, files)
+            return files, t.members
+    copyrights = {f"usr__share__doc__p{i}__copyright": b"x" * 300 for i in range(4)}
+    with pytest.raises(ValueError, match="too large"):
+        apply(layer(**copyrights))
+    files = {}
+    with pytest.raises(ValueError, match="too large"):  # also over several layers
+        for name, data in copyrights.items():
+            with tarfile.open(fileobj=io.BytesIO(layer(**{name: data})), mode="r|*") as t:
+                image._apply(t, files)
+    assert apply(layer(a=b"1", b=b"2")) == ({}, [])
+    header = tarfile.TarInfo("x")
+    header.type, header.size = tarfile.XHDTYPE, 10**9
+    with pytest.raises(ValueError, match="header"):
+        apply(header.tobuf() + bytes(1024))

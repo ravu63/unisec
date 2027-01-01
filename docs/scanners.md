@@ -2,7 +2,7 @@
 
 Every scan lists its checks with `ok`, `partial`, `skipped` or `error`. A clean result covers only the checks marked `ok`.
 `partial` means that the check found what it could but did not get everywhere, and says why. A problem counts as fixed only
-after its check ended as `ok`.
+after its check ended as `ok`. When a site answers that it is down or busy, its checks end as `error` or `partial`.
 
 ## Web (`scanners/web.py`)
 
@@ -27,7 +27,8 @@ Target: an `http://` or `https://` URL.
   `/shop/`. Register `https://example.com/` for the whole site. A site that sends visitors on to `www.` needs that address.
 - At most 100 pages, five minutes and five pages per second. It stops when the site answers "too many requests" (429).
 - Of addresses that differ only in numbers, such as `/item/1` and `/item/2`, it opens three.
-- Links that look as if they change something, such as `delete`, `logout` or `cart`, are left alone. The finding "Pages
+- Links that look as if they change something, such as `delete`, `logout`, `clear-cache` or `cart`, are left alone. Only the
+  address tells, so an action with an unusual name can still be opened. The finding "Pages
   opened" lists them.
 - It submits no forms while following links. `input-handling` tests the GET forms of the start page, such as a search box,
   and the parameters in links from all pages, at most 30.

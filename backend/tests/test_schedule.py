@@ -279,3 +279,57 @@ def test_command_line(found, monkeypatch):
     assert "No automatic" in cli_run("schedule", a, "off").stdout
     cli_run("schedule", a, "hourly", code=1)
     cli_run("notify-test", code=1)
+
+
+def test_dead_worker_is_told_once(found, sent):
+    a = asset()
+    with session() as db:
+        s = service.create_scan(db, "schedule", a)
+        s.status, s.created_at = "running", utcnow() - timedelta(hours=3)
+        db.commit()
+    jobs.start_due()
+    jobs.start_due()
+    assert [s for s, _ in sent] == ["unisec: the automatic scan of Shop failed"]
+    found["rows"] = RuntimeError("x")
+    scan_now(a)  # still the same trouble
+    scan_now(a)
+    assert len(sent) == 1
+
+
+def test_failure_that_nobody_told_does_not_silence_the_next(found, sent):
+    a = asset()
+    with session() as db:
+        s = service.create_scan(db, "schedule", a)
+        s.status, s.finished_at = "failed", utcnow()
+        db.commit()
+    found["rows"] = RuntimeError("x")
+    scan_now(a)
+    assert len(sent) == 1
+
+
+def test_queue_down_is_told_and_tried_again(found, sent, monkeypatch):
+    from unisec import worker
+
+    def down(_):
+        raise OSError("no redis")
+    monkeypatch.setenv("CELERY_BROKER_URL", "redis://x")
+    monkeypatch.setattr(worker.scan, "delay", down)
+    a = asset(every="monthly")
+    due(a)
+    assert jobs.start_due() == 0
+    assert len(sent) == 1
+    with session() as db:
+        assert db.get(Asset, a).next_scan_at < utcnow() + timedelta(minutes=11)
+    due(a)
+    jobs.start_due()
+    assert len(sent) == 1
+
+
+def test_withdrawn_permission_is_no_failure_to_report(found, sent):
+    a = asset()
+    with session() as db:
+        s = service.create_scan(db, "schedule", a).id
+        service.set_authorized(db, "ana", a, False)
+    engine.execute(s)
+    jobs.start_due()
+    assert sent == []

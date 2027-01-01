@@ -69,6 +69,12 @@ services:
       OPENAI_API_KEY:
       OPENAI_MODEL:
       OPENAI_BASE_URL:
+      # Writes when a worker died or the queue was down, because the worker cannot
+      UNISEC_WEBHOOK_URL:
+      UNISEC_SMTP_URL:
+      UNISEC_MAIL_TO:
+      UNISEC_MAIL_FROM:
+      UNISEC_URL:
     tmpfs: ["/tmp"]
     networks: [data, front]
     depends_on:

@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
 from . import intel, notify
@@ -68,7 +68,7 @@ def execute(scan_id: int) -> None:
             return  # delivered twice, or reaped
         asset = scan.asset
         if not asset.authorized:  # may have been revoked while the scan was queued
-            scan.status, scan.error, scan.finished_at = "failed", "Authorisation was revoked", utcnow()
+            scan.status, scan.error, scan.finished_at, scan.told = "failed", "Authorisation was revoked", utcnow(), True
             db.commit()
             return
         scan.status, scan.started_at = "running", utcnow()
@@ -93,13 +93,28 @@ def execute(scan_id: int) -> None:
             _tell(db, scan, new, attacked)
 
 
+def tell_failures(db) -> None:
+    """Scans that failed where nobody could write: the worker died, or the queue was not reachable."""
+    for scan in db.scalars(select(Scan).where(Scan.requested_by == "schedule", Scan.status == "failed", Scan.told.is_(None),
+                                              Scan.finished_at > utcnow() - timedelta(days=1)).order_by(Scan.id)).all():
+        _tell(db, scan, [], set())
+
+
+def _mine_to_tell(db, scan: Scan) -> bool:
+    """Only one process may write about a scan."""
+    won = db.execute(update(Scan).where(Scan.id == scan.id, Scan.told.is_(None)).values(told=True)).rowcount
+    db.commit()
+    return bool(won)
+
+
 def _tell(db, scan: Scan, new: list[FindingRow], attacked: set[str]) -> None:
     """Whoever starts a scan by hand sees the result; automatic scans have to speak up."""
     broken, failed = [], False
     if automatic := scan.requested_by == "schedule":
         before = db.scalar(select(Scan).where(Scan.asset_id == scan.asset_id, Scan.id < scan.id, Scan.finished_at.is_not(None))
                            .order_by(Scan.id.desc()).limit(1))
-        failed = scan.status == "failed" and not (before and before.status == "failed")  # once, not every day
+        # once, not every day
+        failed = scan.status == "failed" and _mine_to_tell(db, scan) and not (before and before.status == "failed" and before.told)
         broken = [c for c, r in scan.checks.items() if r.startswith("error") and before and before.checks.get(c, "").startswith(("ok", "partial"))]
     known = db.scalars(select(FindingRow).where(FindingRow.cve.in_(attacked), FindingRow.status.in_(("open", "acknowledged"))))
     new_ids = {f.id for f in new}

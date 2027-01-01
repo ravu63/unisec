@@ -1,4 +1,5 @@
 """Following links: far enough to find what is hidden, never to a place that was not authorised."""
+import pytest
 from sqlalchemy import select
 
 from unisec import db, engine, service
@@ -106,3 +107,51 @@ def test_incomplete_crawl_fixes_nothing(start):
     assert scan() == ("ok", ["open"])
     s.pages["/c/8"] = "repaired"
     assert scan()[1] == ["fixed"]
+
+
+@pytest.mark.parametrize("path", [
+    "admin/clear-cache", "admin/clearCache", "cache-clear", "send-invite/5", "jobs/run-backup", "purge-all", "users/5/ban", "wipe", "restart-server", "refund/3",
+    "api/sendMail", "deleteAll", "x?do=publish", "post/7/mark-read"])
+def test_actions_are_left_alone(path):
+    assert web.RISKY.search(path)
+
+
+@pytest.mark.parametrize("path", ["about", "blog/how-to-start-a-garden", "running-shoes", "banner", "movement", "products/blocks", "closest-shop", "Started", "starters"])
+def test_ordinary_pages_are_opened(path):
+    assert not web.RISKY.search(path)
+
+
+def statuses(aid):
+    with db.session() as d:
+        sid = service.create_scan(d, "test", aid).id
+    engine.execute(sid)
+    with db.session() as d:
+        return d.get(db.Scan, sid).checks, {(f.rule_id, f.status) for f in d.scalars(select(db.FindingRow)) if f.severity != "info"}
+
+
+@pytest.mark.parametrize("code", [503, 429, 500])
+def test_outage_is_not_a_repair(start, code):
+    s = start({"/": links("/login", "/s?q=1"), "/login": ("x", {"Content-Security-Policy": ""}), "/s": echo, "/.env": "A_KEY=1\n",
+               "/openapi.json": ('{"openapi": "3.0.0", "security": [{"k": []}], "paths": {"/a": {"get": {}}}}', {"Content-Type": "application/json"}),
+               "/a": ('{"a": 1}', {"Content-Type": "application/json"})})
+    db.init_db()
+    with db.session() as d:
+        aid = service.create_asset(d, "test", name="x", kind="web", target=s.url, authorization="Own test server").id
+    _, before = statuses(aid)
+    assert {("web.api.no-login", "open"), ("web.header.csp", "open"), ("web.xss.reflected", "open"), ("web.exposed", "open")} <= before
+    good = dict(s.pages)
+    s.pages["/"] = code  # only the start page
+    assert statuses(aid)[1] == before
+    s.pages.update(good)
+    s.pages["/a"] = code  # only the API
+    checks, now = statuses(aid)
+    assert now == before
+    assert checks["api"].startswith("partial")
+    if code != 500:  # a 500 for a single file is an answer
+        s.pages.update(good)
+        for p in ("/s", "/.env"):
+            s.pages[p] = code
+        assert statuses(aid)[1] == before
+    s.pages.update(good)
+    s.pages["/a"] = 401  # and a real repair still counts
+    assert ("web.api.no-login", "fixed") in statuses(aid)[1]

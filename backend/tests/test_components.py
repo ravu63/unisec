@@ -120,3 +120,15 @@ def test_export(client, project, sources, monkeypatch, tmp_path):  # noqa: F811
     assert client.get(url).status_code == 404  # no old list for a project that changed
     client.post("/api/logout")
     assert client.get(url).status_code == 401
+
+
+def test_unreachable_source_is_given_up(monkeypatch):
+    asked = []
+
+    def blocked(request):
+        asked.append(1)
+        raise httpx.ConnectTimeout("x")
+    monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(blocked)))
+    [reason] = components.look_up([Component(type="npm", name=f"p{i}", version="1", files=["a"]) for i in range(1000)])
+    assert len(asked) < 30
+    assert reason.endswith("so the rest was not looked up")

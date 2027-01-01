@@ -8,7 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 from . import config
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-HEAD = "0005"  # the newest file in migrations/versions
+HEAD = "0006"  # the newest file in migrations/versions
 
 
 def utcnow() -> datetime:
@@ -67,6 +67,7 @@ class Scan(Base):
     error: Mapped[str | None] = mapped_column(Text)
     checks: Mapped[dict] = mapped_column(JSON, default=dict)  # check name -> "ok" / "partial: ..." / "skipped: ..." / "error: ..."
     finding_count: Mapped[int] = mapped_column(default=0)
+    told: Mapped[bool | None]  # the failure of an automatic scan was dealt with: a message, or silence on purpose
     asset: Mapped[Asset] = relationship()
 
 
