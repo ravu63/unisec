@@ -10,12 +10,13 @@ import { Grid } from "@astryxdesign/core/Grid";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Link } from "@astryxdesign/core/Link";
 import { pixel, proportional, Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, KINDS, useApi, when, type Asset } from "@/lib/api";
 import { useMe } from "../shell";
-import { Failure, Input, options, Soft, Tag } from "../ui";
+import { Failure, Input, options, PlainLink, Soft, Tag } from "../ui";
 
 const HINT: Record<string, string> = {
   web: "https://example.com/",
@@ -65,7 +66,7 @@ export default function Assets() {
         <Table data={data} idKey="id" verticalAlign="top" columns={[
           { key: "name", header: "Name", width: proportional(2, { minWidth: 110 }) },
           { key: "kind", header: "Type", width: pixel(96) },
-          { key: "target", header: "Target", width: proportional(4, { minWidth: 220 }), renderCell: (a: Asset) => <><Code className="wrap">{a.target}</Code>{a.ports && <Soft>ports {a.ports}</Soft>}{a.components_at && <Text as="div"><a href={`/api/assets/${a.id}/components`} aria-label={`Download the package list of ${a.name}`}>Package list (SBOM)</a></Text>}</> },
+          { key: "target", header: "Target", width: proportional(4, { minWidth: 220 }), renderCell: (a: Asset) => <><Code className="wrap">{a.target}</Code>{a.ports && <Soft>ports {a.ports}</Soft>}{a.components_at && <div><Link as={PlainLink} hasUnderline href={`/api/assets/${a.id}/components`} aria-label={`Download the package list of ${a.name}`}>Package list (SBOM)</Link></div>}</> },
           { key: "authorized", header: "Authorisation", width: proportional(3, { minWidth: 200 }), renderCell: (a: Asset) => <>{a.authorized ? a.authorization_note : <Tag value="revoked" />}<Soft>{a.authorized_by}, {when(a.authorized_at)}</Soft></> },
           ...(canEdit ? [{ key: "actions", header: "Actions", width: pixel(210), renderCell: (a: Asset) => (
             <VStack gap={2}>

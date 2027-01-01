@@ -161,7 +161,8 @@ Licences come from `package-lock.json`, PyPI, [deps.dev](https://deps.dev) for n
 
 A choice such as `MIT OR GPL-3.0` is not reported. Nor are LGPL and MPL, or the system packages of an image: every Linux
 image has GPL programs, and using them next to your own sets no conditions. **This is a hint, not legal advice.** It reads
-names of licences, not their texts, and does not know whether you only use a package for building.
+names of licences, not their texts, and does not know whether you only use a package for building. The sources can be
+wrong too: deps.dev names MIT and MPL for HashiCorp Vault 1.15, which has a Business Source licence.
 
 The list has the packages in the files that the built-in dependency check reads, with exact versions only. With others, such
 as `yarn.lock`, the check ends as `partial`. For an image it has the system packages, not what the program brings along.
