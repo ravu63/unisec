@@ -14,8 +14,8 @@ For the owner of the repository. Nothing is published until you push a version t
 3. Wait until all checks of that commit on `main` have passed.
 4. Tag it: `git tag v0.3.0 && git push origin v0.3.0`. The workflow `images` builds both images and publishes them as
    `ghcr.io/<owner>/unisec-backend:0.3.0` and `unisec-web:0.3.0`. It refuses a tag that differs from the version in the code, and
-   a version that exists already.
-5. The first time only: new packages on GitHub are private. Open each one, Package settings, Change visibility.
+   leaves images alone that exist already. If an upload fails, start it again under Actions, images, Run workflow, with the tag.
+5. The first time only: check in the settings of each package that it is public.
 6. Write the release notes on GitHub.
 
 ## What is in the images

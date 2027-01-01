@@ -5,6 +5,9 @@ on:
     tags: ["v*"]
     branches: [main]
     paths: [backend/Dockerfile, backend/locks/**, frontend/Dockerfile, .github/workflows/images.yml]
+  workflow_dispatch: # to finish a version whose upload failed
+    inputs:
+      tag: { description: "Existing version tag, for example v0.3.0", required: true }
   pull_request:
     paths: [backend/Dockerfile, backend/locks/**, frontend/Dockerfile, .github/workflows/images.yml]
 permissions:
@@ -12,7 +15,7 @@ permissions:
 
 jobs:
   try:
-    if: github.ref_type != 'tag'
+    if: github.ref_type != 'tag' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -30,7 +33,7 @@ jobs:
             unisec scan 1 | grep 8099'
 
   publish:
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -38,21 +41,36 @@ jobs:
       packages: write
     env:
       SOURCE: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "refs/tags/${{ inputs.tag || github.ref_name }}" }
       - name: Name the images after the version in the code
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           grep -qx "version = \"$version\"" backend/pyproject.toml
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "PLACE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
       - run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
         env: { TOKEN: "${{ github.token }}" }
-      - name: A published version never changes
+      - name: Build and publish what is not there yet
         run: |
-          for name in backend web; do
-            if docker manifest inspect "$PLACE/unisec-$name:$VERSION"; then echo "::error::$name $VERSION exists already"; exit 1; fi
-          done
-      - run: docker build --build-arg NMAP= --label "$SOURCE" --tag "$PLACE/unisec-backend:$VERSION" backend
-      - run: docker build --label "$SOURCE" --tag "$PLACE/unisec-web:$VERSION" frontend
-      - run: docker push "$PLACE/unisec-backend:$VERSION" && docker push "$PLACE/unisec-web:$VERSION"
+          publish() { # name, directory, more settings
+            local image="$PLACE/unisec-$1:$VERSION" answer
+            if answer=$(docker manifest inspect "$image" 2>&1); then
+              echo "$image is published already, and a published version never changes"; return 0
+            fi
+            case "$answer" in
+              *"no such manifest"* | *unknown* | *denied* | *"not found"*) ;;
+              *) echo "::error::Cannot tell whether $image exists: $answer"; return 1 ;;
+            esac
+            docker build --label "$SOURCE" --tag "$image" "${@:3}" "$2" || return 1
+            # GitHub refuses the first upload of a new package and accepts the next one
+            for wait in 20 40 60 0; do
+              docker push --quiet "$image" && return 0
+              sleep "$wait"
+            done
+            return 1
+          }
+          publish backend backend --build-arg NMAP=
+          publish web frontend
