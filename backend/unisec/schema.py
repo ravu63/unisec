@@ -31,6 +31,16 @@ class Finding(BaseModel):
         return hashlib.sha256((self.dedup_key or f"{self.rule_id}|{self.location}").encode()).hexdigest()
 
 
+class Component(BaseModel):
+    """A package that the target contains. Checks return these together with their findings."""
+    type: Literal["pypi", "npm", "golang", "maven", "deb", "apk"]
+    name: str
+    version: str
+    licence: str = ""
+    files: list[str]
+    system: str = ""  # debian, ubuntu or alpine
+
+
 def severity_from_cvss(score: float | None) -> Severity:
     if score is None:
         return "medium"

@@ -60,7 +60,7 @@ def test_osv_lookup(repo, monkeypatch):
             assert json.loads(req.content)["queries"] == [{"package": {"ecosystem": "PyPI", "name": "jinja2"}, "version": "2.4.1"}]
             return httpx.Response(200, json={"results": [{"vulns": [{"id": "GHSA-1"}]}]})
         return httpx.Response(200, json=OSV)
-    monkeypatch.setattr(intel, "_client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
     [f] = code.dependencies(repo)
     assert (f.cve, f.cvss, f.severity, f.cwe, f.location) == ("CVE-2014-1402", 9.8, "critical", "CWE-266", "requirements.txt")
     assert "2.7.2" in f.remediation

@@ -10,6 +10,7 @@ terminal ──> unisec (Typer) ───────────────┼
 | File in `backend/unisec` | Job |
 |---|---|
 | `targets.py` | Decides what may be scanned |
+| `components.py` | Packages, licences, CycloneDX export |
 | `jobs.py`, `notify.py` | Queue, automatic scans, messages |
 | `service.py` | Everything a user can do; used by both interfaces; writes the audit log |
 | `engine.py` | Runs the checks of one scan and stores the result |

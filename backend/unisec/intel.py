@@ -24,7 +24,7 @@ MAX_CVES_PER_SERVICE = 25
 WORDS = {"CRITICAL": 9.0, "HIGH": 7.0, "MODERATE": 4.0, "MEDIUM": 4.0, "LOW": 1.0}
 
 
-def _client() -> httpx.Client:
+def client() -> httpx.Client:
     if config.offline():
         raise CheckSkipped("UNISEC_OFFLINE is set")
     return httpx.Client(timeout=30, headers={"User-Agent": "unisec"}, transport=httpx.HTTPTransport(retries=2))
@@ -65,7 +65,7 @@ def osv_finding(v: dict, name: str, version: str, where: str) -> Finding:
 def osv_lookup(packages: list[tuple[str, str, str, str]]) -> list[Finding]:
     """packages: (ecosystem, name, version, file)"""
     out, cache = [], {}
-    with _client() as c:
+    with client() as c:
         for i in range(0, len(packages), 500):
             batch = packages[i:i + 500]
             r = c.post(f"{OSV}/querybatch", json={"queries": [
@@ -112,7 +112,7 @@ def system_lookup(ecosystem: str, packages: dict[tuple[str, str], list[str]], wh
         return repaired, waiting
 
     out, open_ = [], set()
-    with _client() as c, ThreadPoolExecutor(6) as pool:
+    with client() as c, ThreadPoolExecutor(6) as pool:
         for ((name, version), installed), (repaired, waiting) in zip(sorted(packages.items()), pool.map(ask, sorted(packages)), strict=True):
             out += [_system_finding(v, cve, name, version, fixed, sorted(set(installed)), where) for cve, (v, fixed) in repaired.items()]
             open_ |= waiting - repaired.keys()
@@ -135,7 +135,7 @@ def nvd_lookup(services: list[tuple[str, str]]) -> list[Finding]:
     for where, cpe in services:
         by_cpe.setdefault(cpe, []).append(where)
     key = config.ENV("NVD_API_KEY")
-    with _client() as c:
+    with client() as c:
         for i, (cpe, places) in enumerate(by_cpe.items()):
             if i:
                 time.sleep(0.7 if key else 6.5)  # NVD allows 5 requests per 30 s without a key
@@ -172,7 +172,7 @@ def attack_data(cves: set[str]) -> dict[str, tuple[str | None, float | None]]:
 
     Downloads the complete lists: asking for single CVEs would tell others which ones we have.
     """
-    with _client() as c:
+    with client() as c:
         kev, epss = c.get(KEV, follow_redirects=True), c.get(EPSS, follow_redirects=True)
     kev.raise_for_status()
     epss.raise_for_status()

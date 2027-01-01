@@ -66,7 +66,8 @@ elsewhere if you need proof against that.
 - Messages about new problems go to the chat and mail server you set. They contain the names of assets, the severity and the
   title of problems, and CVE numbers, but no places, evidence or descriptions. Titles can contain names from your systems.
 - Keys come from the environment. They are never stored in the database and never passed to external scanners.
-- Package names and versions go to OSV, and detected service versions go to NVD. `UNISEC_OFFLINE=1` stops both.
+- Package names and versions go to OSV, and to PyPI or deps.dev for their licences. Detected service versions go to NVD.
+  `UNISEC_OFFLINE=1` stops all of this.
 - The lists of flaws that attackers use are downloaded complete, once a day. Nobody is asked about a single CVE, because that
   would tell them which ones you have. `UNISEC_OFFLINE=1` stops this too.
 - Reports list weaknesses in your systems. Treat them as confidential.

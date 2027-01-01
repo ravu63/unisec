@@ -1531,7 +1531,7 @@ requires-dist = [
     { name = "defusedxml", specifier = ">=0.7" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.28" },
-    { name = "packaging", specifier = ">=24" },
+    { name = "packaging", specifier = ">=24.2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "python-hcl2", specifier = ">=7.0" },
     { name = "pyyaml", specifier = ">=6.0" },

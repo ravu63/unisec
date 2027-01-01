@@ -50,7 +50,7 @@ def review(path: str, base: str | None = None, exclude: tuple[str, ...] = ()) ->
 def _scan(root: Path, tips: set[str] | None) -> tuple[list[Finding], list[str]]:
     found, problems = [], []
     for kind in ("code", "cloud"):
-        some, outcome = engine.collect(kind, str(root), skip=("history",))
+        some, outcome = engine.collect(kind, str(root), skip=("history", "components"))
         found += some
         problems += [f"{name}: {result}" for name, result in outcome.items() if result.startswith("error")]
     if tips:

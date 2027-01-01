@@ -233,6 +233,12 @@ def report(user: Viewer, db: Db, filters: Annotated[Filters, Query()], fmt: Lite
                     headers={"Content-Disposition": f'attachment; filename="unisec-report.{fmt}"'})
 
 
+@app.get("/api/assets/{asset_id}/components")
+def component_list(asset_id: int, user: Viewer, db: Db):
+    return Response(service.component_list(db, user.username, asset_id), media_type="application/vnd.cyclonedx+json",
+                    headers={"Content-Disposition": f'attachment; filename="asset-{asset_id}.cdx.json"'})
+
+
 @app.get("/api/audit")
 def audit_log(_u: Admin, db: Db, limit: Annotated[int, Query(ge=1, le=1000)] = 200):
     return [{"at": service.stamp(a.at), "actor": a.actor, "action": a.action, "subject": a.subject, "detail": a.detail}

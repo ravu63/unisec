@@ -207,6 +207,14 @@ def report(output: Annotated[Path, typer.Argument(help="File ending in .pdf, .js
     typer.echo(f"Wrote {len(rows)} findings to {output}")
 
 
+@app.command("components")
+def component_list(asset_id: int, output: Annotated[Path, typer.Argument(help="File to write, usually ending in .cdx.json")]):
+    """Export the packages of an asset and their licences as a CycloneDX list (SBOM), as the last scan saw them."""
+    with session() as db:
+        output.write_bytes(service.component_list(db, actor(), asset_id))
+    typer.echo(f"Wrote {output}")
+
+
 @app.command()
 def suggest(asset_id: int, as_json: Json = False):
     """Show what to do about the findings, step by step."""

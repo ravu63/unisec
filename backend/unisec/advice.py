@@ -82,7 +82,7 @@ def _problems(fs: list[FindingRow]) -> list[dict]:
         elif f.rule_id.startswith("cve."):
             key = ("service", f.evidence)
         else:  # "Public storage bucket: <name>": the name belongs to the place, not to the problem
-            key = ("problem", f.rule_id, f.title if f.asset.kind == "code" else f.title.split(": ", 1)[0])
+            key = ("problem", f.rule_id, f.title if f.asset.kind == "code" and not f.rule_id.startswith("licence.") else f.title.split(": ", 1)[0])
         groups.setdefault(key, []).append(f)
     steps = [_packages(key[1], found) if key[0] == "packages" else _service(key[1], found) if key[0] == "service"
              else _image(key[1], found) if key[0] == "image"

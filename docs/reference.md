@@ -10,7 +10,7 @@ All settings are environment variables. With Docker, put them in `.env`.
 | `CELERY_BROKER_URL` | not set | Redis URL. Not set: the API process runs the scans itself |
 | `UNISEC_ALLOW_PRIVATE` | `0` | `1` allows loopback and private addresses |
 | `UNISEC_SCAN_ROOT` | not set | The only directory whose content may be scanned by path |
-| `UNISEC_OFFLINE` | `0` | `1` contacts neither OSV and NVD nor the lists of attacks |
+| `UNISEC_OFFLINE` | `0` | `1` contacts neither OSV and NVD nor the lists of attacks, PyPI and deps.dev |
 | `UNISEC_SEMGREP_CONFIG` | bundled rules | A rule file or registry pack |
 | `UNISEC_AWS_REGIONS` | default region | Comma-separated list |
 | `UNISEC_COOKIE_SECURE` | `1` | `0` sends the session cookie over plain HTTP. For local tests only |
@@ -39,6 +39,7 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `assets` | List assets |
 | `revoke ASSET` | Withdraw the authorisation |
 | `scan ASSET` | Scan now. `--fail-on SEVERITY` |
+| `components ASSET FILE` | Write the list of packages and licences (CycloneDX) |
 | `schedule ASSET EVERY` | Scan automatically: `daily`, `weekly`, `monthly` or `off` |
 | `run-due` | Run the automatic scans that are due. Only needed without the dashboard, for example from cron |
 | `notify-test` | Send a test message |
@@ -66,6 +67,7 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 | `GET /api/suggestions` | viewer |
 | `GET /api/report?fmt=pdf\|json\|csv` | viewer |
 | `POST /api/assets`, `PATCH /api/assets/{id}` | analyst |
+| `GET /api/assets/{id}/components` | viewer |
 | `PUT /api/assets/{id}/schedule` | analyst |
 | `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |
 | `PATCH /api/findings/{id}` | analyst |

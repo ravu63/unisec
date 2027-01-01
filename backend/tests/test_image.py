@@ -129,7 +129,7 @@ def osv(monkeypatch):
             q = json.loads(request.content)
             asked.append((q["package"]["ecosystem"], q["package"]["name"], q["version"]))
             return httpx.Response(200, json={"vulns": records[1:]} if "page_token" in q else {"vulns": records[:1], "next_page_token": "2"})
-        monkeypatch.setattr(intel, "_client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
+        monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
         return asked
     return start
 
@@ -140,7 +140,7 @@ def test_from_a_registry(registry, osv):
                 record("DEBIAN-CVE-2024-0002", fixed=None), record("DSA-1-1", upstream=["CVE-2024-0003"]), record("DEBIAN-CVE-2024-0004", withdrawn="2024"))
     name = registry.url.removeprefix("http://") + "/team/app:1.0"
     found, checks = engine.run_checks("cloud", targets.validate("cloud", "image:" + name))
-    assert checks == {"system-age": "ok", "system-packages": "ok"}
+    assert checks == {"system-age": "ok", "system-packages": "ok", "components": "ok"}
     assert set(asked) == {("Debian:13", "openssl", "3.0.1-1")}  # by source, and neither removed packages nor the kernel
     [bad, waiting] = found
     assert (bad.title, bad.severity, bad.location, bad.cve) == ("openssl 3.0.1-1: CVE-2024-0001", "critical", name, "CVE-2024-0001")

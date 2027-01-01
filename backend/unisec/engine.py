@@ -10,21 +10,22 @@ from sqlalchemy.dialects import postgresql, sqlite
 from . import intel, notify
 from .db import Asset, FindingRow, Scan, ScanFinding, Threat, session, utcnow
 from .scanners import SCANNERS
-from .schema import SEVERITIES, CheckPartial, CheckSkipped, Finding
+from .schema import SEVERITIES, CheckPartial, CheckSkipped, Component, Finding
 
 log = logging.getLogger("unisec")
 
 
-def run_checks(kind: str, target: str, ports: str | None = None) -> tuple[list[Finding], dict[str, str]]:
+def run_checks(kind: str, target: str, ports: str | None = None, parts: list[Component] | None = None) -> tuple[list[Finding], dict[str, str]]:
     """Run every check of a domain. A scan in which no check worked is a failure, not a clean result."""
-    found, outcome = collect(kind, target, ports)
+    found, outcome = collect(kind, target, ports, parts=parts)
     if "ok" not in outcome.values():
         raise RuntimeError("No check could run: " + "; ".join(f"{k}: {v}" for k, v in outcome.items()))
     return found, outcome
 
 
-def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, ...] = ()) -> tuple[list[Finding], dict[str, str]]:
-    """One failing check never hides the results of the others."""
+def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, ...] = (),
+            parts: list[Component] | None = None) -> tuple[list[Finding], dict[str, str]]:
+    """One failing check never hides the results of the others. parts: receives the packages that were seen."""
     found: dict[str, Finding] = {}
     outcome: dict[str, str] = {}
     with SCANNERS[kind](target, ports) as checks:
@@ -44,6 +45,10 @@ def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, .
                 outcome[name] = f"error: {type(e).__name__}: {e}"[:500]
                 continue
             for f in results:
+                if isinstance(f, Component):
+                    if parts is not None:
+                        parts.append(f)
+                    continue
                 f.source = name
                 old = found.get(f.fingerprint)
                 if not old or SEVERITIES.index(f.severity) < SEVERITIES.index(old.severity):
@@ -51,7 +56,7 @@ def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, .
     return sorted(found.values(), key=lambda f: (SEVERITIES.index(f.severity), f.location, f.rule_id)), outcome
 
 
-def _call(check: Callable[[], list[Finding]]) -> list[Finding]:
+def _call(check: Callable[[], list[Finding | Component]]) -> list[Finding | Component]:
     return list(check())
 
 
@@ -69,7 +74,11 @@ def execute(scan_id: int) -> None:
         scan.status, scan.started_at = "running", utcnow()
         db.commit()
         try:
-            findings, scan.checks = run_checks(asset.kind, asset.target, asset.ports)
+            parts: list[Component] = []
+            findings, scan.checks = run_checks(asset.kind, asset.target, asset.ports, parts)
+            if not scan.checks.get("components", "error").startswith("error"):  # keep the last good list
+                asset.components = [p.model_dump() for p in parts] or None
+                asset.components_at = utcnow() if parts else None
             new = _store(db, scan, asset, findings)
             state, attacked = _refresh_threats(db)
             scan.checks = scan.checks | {"attack-data": state}

@@ -69,7 +69,7 @@ And one for the to-do list: a sample project with seven old packages had 124 kno
 |---|---|---|
 | **Web** | headers, cookies, TLS, exposed files, CORS, injected input, redirects, APIs that forget to ask for a login | Nuclei |
 | **Network** | open ports, clear-text services, databases without a login, CVEs by version | Nmap |
-| **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages | Semgrep, Gitleaks, OSV-Scanner |
+| **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages; licences | Semgrep, Gitleaks, OSV-Scanner |
 | **Cloud** | Terraform, Docker, Kubernetes, outdated packages in finished images, a live AWS account (read-only) | Checkov |
 
 Every scan says which checks ran, which were skipped and which failed. A missing tool never looks like a clean result.
@@ -180,6 +180,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
+| `unisec components 1 app.cdx.json` | Every package with its licence, as a standard list (SBOM) |
 | `unisec schedule 1 weekly` | Scan it by itself from now on |
 | `unisec suggest 1` | What to do first |
 | `unisec findings --severity critical` | Search the findings |

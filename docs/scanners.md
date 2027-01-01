@@ -84,6 +84,7 @@ download is scanned without its history.
 | `secrets` | Keys, tokens, private keys, passwords in assignments and URLs |
 | `history` | Secrets that were removed from the files but are still in a Git commit of any branch, and committed databases |
 | `dependencies` | Known vulnerabilities in exact versions |
+| `components` | All packages and their licences, and licences that need a decision (see [below](#packages-and-licences)) |
 | `semgrep` | Request data that reaches a command, SQL query, file path or page. Rules: `rules/semgrep.yml` |
 | `gitleaks` | More kinds of secrets |
 
@@ -129,6 +130,7 @@ Target: `image:nginx:1.27`, `image:ghcr.io/you/app:1.0`, or `image:/path/app.tar
 |---|---|
 | `system-age` | An image built on a system that gets no more security updates |
 | `system-packages` | Known vulnerabilities in system packages for which an update exists |
+| `components` | All system packages and their licences |
 
 unisec reads the package list out of the image itself. It needs no Docker, never starts the image, and writes nothing to
 disk. It reads the whole image from the registry, so a large one takes a few minutes.
@@ -142,6 +144,28 @@ disk. It reads the whole image from the registry, so a large one takes a few min
 
 Not checked: what the program brings along, such as Python or npm packages (scan its source as `code`), programs copied in by
 hand, and images that need a login or are packed with zstd. Save those to a file. The support dates are a table in the code.
+
+## Packages and licences
+
+The `components` check of a code asset or container image lists every package. Download the list on the Assets page ("Package
+list"), or write it with `unisec components ASSET app.cdx.json`. It is a [CycloneDX 1.6](https://cyclonedx.org/) file, a
+standard form of a software bill of materials (SBOM), and always shows the last scan.
+
+Licences come from `package-lock.json`, PyPI, [deps.dev](https://deps.dev) for npm, Go and Java, and the image itself.
+
+| Finding | Meaning | Severity |
+|---|---|---|
+| Licence that restricts use | AGPL, SSPL, Business Source, non-commercial and similar | medium |
+| Licence with conditions for sharing | GPL: matters if you give your program to others | low |
+| Packages without a clear licence | One finding with their names | info |
+
+A choice such as `MIT OR GPL-3.0` is not reported. Nor are LGPL and MPL, or the system packages of an image: every Linux
+image has GPL programs, and using them next to your own sets no conditions. **This is a hint, not legal advice.** It reads
+names of licences, not their texts, and does not know whether you only use a package for building.
+
+The list has the packages in the files that the built-in dependency check reads, with exact versions only. With others, such
+as `yarn.lock`, the check ends as `partial`. For an image it has the system packages, not what the program brings along.
+`unisec check` and the GitHub action do not look at licences.
 
 ## What to do with the findings
 

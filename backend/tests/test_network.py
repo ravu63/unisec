@@ -35,7 +35,7 @@ def test_cve_correlation(monkeypatch):
             "id": "CVE-2018-15473", "descriptions": [{"lang": "en", "value": "User enumeration."}],
             "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 5.3}}]},
             "weaknesses": [{"description": [{"value": "CWE-362"}]}]}}]})
-    monkeypatch.setattr(intel, "_client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
     s = network.identify("host.test", "1.2.3.4", 22, "SSH-2.0-OpenSSH_7.4")
     other = network.identify("other.test", "1.2.3.5", 22, "SSH-2.0-OpenSSH_7.4")
     a, b = network.cves([s, other])

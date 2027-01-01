@@ -20,7 +20,7 @@ def feeds(monkeypatch):
     def answer(req):
         asked.append(str(req.url))
         return httpx.Response(200, json=KEV) if "cisa" in req.url.host else httpx.Response(200, content=gzip.compress(EPSS))
-    monkeypatch.setattr(intel, "_client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
     return asked
 
 
@@ -75,6 +75,6 @@ def test_a_scan_does_not_fail_without_the_data(monkeypatch):
 
     def broken():
         return httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503)))
-    monkeypatch.setattr(intel, "_client", broken)
+    monkeypatch.setattr(intel, "client", broken)
     status, data, _ = scan(monkeypatch, "CVE-2021-3618")
     assert (status, data[:6]) == ("completed", "error:")

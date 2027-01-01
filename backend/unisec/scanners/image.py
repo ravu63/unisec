@@ -13,14 +13,14 @@ from datetime import date
 from functools import lru_cache
 from urllib.parse import urlencode, urljoin, urlsplit
 
-from .. import intel, targets
-from ..schema import CheckPartial, CheckSkipped, Finding
+from .. import components, intel, targets
+from ..schema import CheckPartial, CheckSkipped, Component, Finding
 from .web import UA, tls_context
 
 INDEX = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 ACCEPT = ", ".join((*INDEX, "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"))
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-WANTED = re.compile(r"(?:etc|usr/lib)/os-release|var/lib/dpkg/status(?:\.d/[^/]+)?|(?:usr/)?lib/apk/db/installed")
+WANTED = re.compile(r"(?:etc|usr/lib)/os-release|var/lib/dpkg/status(?:\.d/[^/]+)?|usr/share/doc/[^/]+/copyright|(?:usr/)?lib/apk/db/installed")
 MAX_IMAGE = 5_000_000_000
 MAX_LIST = 50_000_000
 MAX_JSON = 4_000_000
@@ -40,7 +40,8 @@ ENDS = {
 
 def checks(target: str) -> dict:
     files = lru_cache(maxsize=1)(lambda: read(target))
-    return {"system-age": lambda: age(target, files()), "system-packages": lambda: outdated(target, files())}
+    return {"system-age": lambda: age(target, files()), "system-packages": lambda: outdated(target, files()),
+            "components": lambda: parts(target, files())}
 
 
 # --- reading an image -----------------------------------------------------------------------------------------
@@ -215,11 +216,10 @@ def ended(name: str, version: str) -> str | None:
     return day if date.fromisoformat(day) < date.today() else None
 
 
-def packages(files: dict[str, bytes]) -> dict[tuple[str, str], list[str]]:
-    """(source package, its version) -> installed packages made from it. The vulnerability databases use the source names."""
-    out: dict[tuple[str, str], list[str]] = {}
+def installed(files: dict[str, bytes]) -> Iterator[dict[str, str]]:
+    """The entries of the package list, each with name, version, source, source_version and licence."""
     for path, raw in files.items():
-        if path.endswith(("os-release", ".md5sums")):
+        if path.endswith(("os-release", ".md5sums", "/copyright")):
             continue
         alpine = path.endswith("installed")
         for block in re.split(r"\n\s*\n", raw.decode("utf-8", "replace")):
@@ -227,12 +227,35 @@ def packages(files: dict[str, bytes]) -> dict[tuple[str, str], list[str]]:
             name, version = (f.get("P"), f.get("V")) if alpine else (f.get("Package"), f.get("Version"))
             if not name or not version or not f.get("Status", "installed").endswith("installed") or "not-installed" in f.get("Status", ""):
                 continue
-            source = f.get("o", name) if alpine else f.get("Source", name)
+            source, source_version = f.get("o", name) if alpine else f.get("Source", name), version
             if m := re.fullmatch(r"(\S+) \((.+)\)", source):  # built from another version of the source
-                source, version = m.groups()
-            if source != "linux":  # only headers: a container uses the kernel of its host
-                out.setdefault((source, version), []).append(name)
+                source, source_version = m.groups()
+            yield {"name": name, "version": version, "source": source, "source_version": source_version,
+                   "licence": f.get("L", "") if alpine else _copyright(files.get(f"usr/share/doc/{name}/copyright"))}
+
+
+def _copyright(raw: bytes | None) -> str:
+    """Names of the licences in a Debian copyright file. Older files are plain text without them."""
+    names = re.findall(r"(?m)^License:[ \t]*(\S[^\n]{0,60}?)[ \t]*$", (raw or b"").decode("utf-8", "replace"))
+    return ", ".join(dict.fromkeys(names))[:300]
+
+
+def packages(files: dict[str, bytes]) -> dict[tuple[str, str], list[str]]:
+    """(source package, its version) -> installed packages made from it. The vulnerability databases use the source names."""
+    out: dict[tuple[str, str], list[str]] = {}
+    for p in installed(files):
+        if p["source"] != "linux":  # only headers: a container uses the kernel of its host
+            out.setdefault((p["source"], p["source_version"]), []).append(p["name"])
     return out
+
+
+def parts(target: str, files: dict[str, bytes]) -> list[Component]:
+    name, _ = system(files)
+    kind = "apk" if name == "alpine" else "deb"
+    found = [Component(type=kind, system=name, name=p["name"], version=p["version"], licence=p["licence"], files=[_label(target)]) for p in installed(files)]
+    if not found:
+        raise CheckSkipped("the image has no package list")
+    return components.merge(found)
 
 
 def _label(target: str) -> str:

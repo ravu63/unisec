@@ -4,7 +4,7 @@ from datetime import timedelta
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from . import targets
+from . import components, targets
 from .db import Asset, Audit, FindingRow, Scan, ScanFinding, Threat, utcnow
 from .schema import SEVERITIES
 
@@ -160,7 +160,17 @@ def scan_dict(s: Scan) -> dict:
 
 def asset_dict(a: Asset) -> dict:
     keys = ("id", "name", "kind", "target", "ports", "authorized", "authorized_by", "authorization_note", "schedule")
-    return {k: getattr(a, k) for k in keys} | {k: stamp(getattr(a, k)) for k in ("authorized_at", "next_scan_at")}
+    return {k: getattr(a, k) for k in keys} | {k: stamp(getattr(a, k)) for k in ("authorized_at", "next_scan_at", "components_at")}
+
+
+def component_list(db: Session, actor: str, asset_id: int) -> bytes:
+    a = get(db, Asset, asset_id)
+    if not a.components:
+        raise Problem("No list of packages. Scan a code asset or a container image first", 404)
+    out = components.cyclonedx(a.name, a.target.startswith("image:"), a.components_at, a.components)
+    audit(db, actor, "components.export", f"asset {asset_id}")
+    db.commit()
+    return out
 
 
 def stamp(t) -> str | None:

@@ -36,11 +36,11 @@ SCANS = [
     ("network", "target", "8080", {"ports", "exposure", "cve", "attack-data"},
      {"network.port.open", "cve.CVE-2021-23017"}),
     ("network", "redis", "6379", {"ports", "exposure", "configuration"}, {"network.noauth.redis"}),
-    ("code", "/scan/code", None, {"code-patterns", "secrets", "history", "dependencies", "semgrep", "gitleaks"},
+    ("code", "/scan/code", None, {"code-patterns", "secrets", "history", "dependencies", "components", "semgrep", "gitleaks"},
      {"code.py.shell", "dependency.GHSA", "semgrep.python-request-to-path", "history.secret"}),
     ("cloud", "/scan/infra", None, {"terraform", "docker", "kubernetes", "checkov"},
      {"cloud.tf.ingress", "cloud.k8s.privileged", "checkov."}),
-    ("cloud", "image:nginx:1.25.0", None, {"system-age"}, {"image.system", "image.package.CVE-"}),
+    ("cloud", "image:nginx:1.25.0", None, {"system-age", "components"}, {"image.system", "image.package.CVE-"}),
 ]
 session = ""
 
@@ -98,6 +98,8 @@ def main():
         ids[call("/scans", {"asset_id": asset["id"]})["id"]] = scan
         if target == "redis":
             quick = asset["id"]
+        if target == "/scan/code":
+            code_asset = asset["id"]
 
     problems, start = [], time.time()
     while ids and time.time() - start < LIMIT:
@@ -124,6 +126,10 @@ def main():
     problems += [f"the web scan sent something other than a read: {line}" for line in log.splitlines()
                  if "NOT A READ" in line and "OPTIONS" not in line][:20]
 
+    parts = {(c["name"], str(c.get("licenses"))) for c in call(f"/assets/{code_asset}/components")["components"]}
+    print("\ncomponents:", parts)
+    if not any(name == "jinja2" and "BSD" in licence for name, licence in parts):
+        problems.append("the list of packages lacks jinja2 or its licence")
     if not call("/report?fmt=pdf").startswith(b"%PDF"):
         problems.append("the PDF report is not a PDF")
     if problems:

@@ -65,7 +65,7 @@ export default function Assets() {
         <Table data={data} idKey="id" verticalAlign="top" columns={[
           { key: "name", header: "Name", width: proportional(2, { minWidth: 110 }) },
           { key: "kind", header: "Type", width: pixel(96) },
-          { key: "target", header: "Target", width: proportional(4, { minWidth: 220 }), renderCell: (a: Asset) => <><Code className="wrap">{a.target}</Code>{a.ports && <Soft>ports {a.ports}</Soft>}</> },
+          { key: "target", header: "Target", width: proportional(4, { minWidth: 220 }), renderCell: (a: Asset) => <><Code className="wrap">{a.target}</Code>{a.ports && <Soft>ports {a.ports}</Soft>}{a.components_at && <Text as="div"><a href={`/api/assets/${a.id}/components`} aria-label={`Download the package list of ${a.name}`}>Package list (SBOM)</a></Text>}</> },
           { key: "authorized", header: "Authorisation", width: proportional(3, { minWidth: 200 }), renderCell: (a: Asset) => <>{a.authorized ? a.authorization_note : <Tag value="revoked" />}<Soft>{a.authorized_by}, {when(a.authorized_at)}</Soft></> },
           ...(canEdit ? [{ key: "actions", header: "Actions", width: pixel(210), renderCell: (a: Asset) => (
             <VStack gap={2}>

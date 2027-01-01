@@ -11,8 +11,8 @@ from pathlib import Path
 from defusedxml import ElementTree
 from packaging.requirements import InvalidRequirement, Requirement
 
-from .. import config, intel, tools
-from ..schema import CheckSkipped, Finding
+from .. import components, config, intel, tools
+from ..schema import CheckPartial, CheckSkipped, Component, Finding
 
 LANG = {".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript", ".cjs": "javascript",
         ".ts": "javascript", ".tsx": "javascript", ".java": "java", ".go": "go"}
@@ -131,6 +131,7 @@ def checks(target: str, _ports: str | None = None):
             "secrets": lambda: secrets(root),
             "history": lambda: history(root),
             "dependencies": lambda: dependencies(root),
+            "components": lambda: parts(root),
             "semgrep": lambda: semgrep(root),
             "gitleaks": lambda: gitleaks(root),
         }
@@ -309,6 +310,32 @@ def dependencies(root: Path) -> list[Finding]:
                      description="This file format needs osv-scanner, or the file is damaged.",
                      remediation="Install osv-scanner and scan again.") for p in unread]
     return notes + (intel.osv_lookup(found) if found else [])
+
+
+TYPES = {"PyPI": "pypi", "npm": "npm", "Go": "golang", "Maven": "maven"}
+
+
+def parts(root: Path) -> list[Component | Finding]:
+    """Every package with its licence, and the licences that need a decision."""
+    found, unread = packages(root)
+    if not found and not unread:
+        raise CheckSkipped("no dependency files with exact versions")
+    known = {}
+    for path, text in tools.files(root):
+        if Path(path).name in ("package-lock.json", "npm-shrinkwrap.json"):  # names the licences itself
+            with contextlib.suppress(ValueError, AttributeError, TypeError):
+                for place, p in json.loads(text).get("packages", {}).items():
+                    if isinstance(p.get("license"), str):
+                        known[p.get("name") or place.rsplit("node_modules/", 1)[-1], p.get("version")] = p["license"]
+    every = components.merge([Component(type=TYPES[kind], name=name, version="v" * (kind == "Go") + version, files=[path],
+                                        licence=known.get((name, version), "") if kind == "npm" else "") for kind, name, version, path in found])
+    missing = ["licences were not looked up because UNISEC_OFFLINE is set"] if config.offline() else components.look_up(every)
+    if unread:
+        missing.append(f"not read: {', '.join(unread[:5])}{' and others' if len(unread) > 5 else ''}")
+    out = [*every, *components.flag(every)]
+    if missing:
+        raise CheckPartial("; ".join(missing), out)
+    return out
 
 
 def parse_osv_scanner(data: dict | None, root: Path) -> list[Finding]:
