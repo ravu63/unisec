@@ -67,6 +67,7 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 | `GET /api/suggestions` | viewer |
 | `GET /api/report?fmt=pdf\|json\|csv` | viewer |
 | `POST /api/assets`, `PATCH /api/assets/{id}` | analyst |
+| `GET /api/trend` | viewer |
 | `GET /api/assets/{id}/components` | viewer |
 | `PUT /api/assets/{id}/schedule` | analyst |
 | `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |

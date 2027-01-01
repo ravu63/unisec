@@ -141,6 +141,8 @@ unisec notify-test             # after setting a chat webhook or a mail server i
 
 Works with email, Slack, Mattermost and Discord. The message says what, not where: places and evidence stay in the dashboard.
 
+The overview shows whether the number of open problems goes up or down, and how long repairs take.
+
 ## In your pull requests
 
 unisec can look at every pull request and say what is **new**. Old problems stay out of the way, and moved code does not count.

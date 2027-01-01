@@ -3,12 +3,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint, create_engine, inspect, text
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, validates
 
 from . import config
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-HEAD = "0004"  # the newest file in migrations/versions
+HEAD = "0005"  # the newest file in migrations/versions
 
 
 def utcnow() -> datetime:
@@ -100,8 +100,14 @@ class FindingRow(Base):
     status: Mapped[str] = mapped_column(String(16), default="open")
     first_seen: Mapped[datetime] = mapped_column(default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(default=utcnow)
+    closed_at: Mapped[datetime | None]  # follows status
     asset: Mapped[Asset] = relationship()
     threat: Mapped[Threat | None] = relationship(primaryjoin="foreign(FindingRow.cve) == Threat.cve", viewonly=True, lazy="joined")
+
+    @validates("status")
+    def _close(self, _key: str, status: str) -> str:
+        self.closed_at = None if status in ("open", "acknowledged") else self.closed_at or utcnow()
+        return status
 
     @property
     def exploited(self) -> bool:

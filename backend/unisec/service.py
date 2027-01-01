@@ -1,5 +1,7 @@
 """Everything the API and the CLI can do. Each function that changes something writes an audit entry."""
+from collections import Counter
 from datetime import timedelta
+from statistics import median
 
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
@@ -143,6 +145,34 @@ def summary(db: Session) -> dict:
     counts = dict(rows)
     return {"open": {s: counts.get(s, 0) for s in SEVERITIES}, "assets": db.scalar(select(func.count(Asset.id))),
             "scans": db.scalar(select(func.count(Scan.id)))}
+
+
+def trend(db: Session, days: int = 90) -> dict:
+    """Unresolved findings on each day, and how long repairs took. Without info, and without false positives: those never were problems."""
+    now = utcnow()
+    rows = db.execute(select(FindingRow.severity, FindingRow.status, FindingRow.first_seen, FindingRow.closed_at)
+                      .where(FindingRow.severity != "info", FindingRow.status != "false_positive")).all()
+    if not rows:
+        return {"days": [], "repairs": []}
+    start = max(now.date() - timedelta(days=days - 1), min(r.first_seen for r in rows).date())
+    change = {s: Counter() for s in SEVERITIES[:-1]}
+    for severity, _, first, closed in rows:
+        change[severity][max(first.date(), start)] += 1
+        if closed:
+            change[severity][max(closed.date(), start)] -= 1
+    out, count = [], dict.fromkeys(change, 0)
+    for n in range((now.date() - start).days + 1):
+        day = start + timedelta(days=n)
+        count = {s: count[s] + change[s][day] for s in count}
+        out.append({"date": day.isoformat(), **count})
+    age = lambda a, b: round((b - a).total_seconds() / 86400, 1)
+    repairs = []
+    for s in change:
+        took = [age(r.first_seen, r.closed_at) for r in rows if r.severity == s and r.status == "fixed" and r.closed_at > now - timedelta(days=days)]
+        waiting = [age(r.first_seen, now) for r in rows if r.severity == s and not r.closed_at]
+        repairs.append({"severity": s, "repaired": len(took), "typical_days": median(took) if took else None,
+                        "open": len(waiting), "oldest_days": max(waiting, default=None)})
+    return {"days": out, "repairs": repairs}
 
 
 def finding_dict(f: FindingRow) -> dict:

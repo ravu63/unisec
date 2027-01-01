@@ -144,6 +144,11 @@ def summary(_u: Viewer, db: Db):
     return service.summary(db)
 
 
+@app.get("/api/trend")
+def trend(_u: Viewer, db: Db):
+    return service.trend(db)
+
+
 @app.get("/api/assets")
 def assets(_u: Viewer, db: Db):
     return [service.asset_dict(a) for a in db.scalars(select(Asset).order_by(Asset.id.desc()))]

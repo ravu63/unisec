@@ -130,6 +130,10 @@ def main():
     print("\ncomponents:", parts)
     if not any(name == "jinja2" and "BSD" in licence for name, licence in parts):
         problems.append("the list of packages lacks jinja2 or its licence")
+    trend, now = call("/trend"), call("/summary")["open"]
+    today = trend["days"][-1]
+    if any(today[s] != now[s] for s in ("critical", "high", "medium", "low")):
+        problems.append(f"the chart says {today}, the overview {now}")
     if not call("/report?fmt=pdf").startswith(b"%PDF"):
         problems.append("the PDF report is not a PDF")
     if problems:

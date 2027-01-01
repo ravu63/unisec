@@ -45,6 +45,16 @@ An automatic scan sends a message if it finds a problem that is new or has come 
 and if a check fails that worked before. Any scan sends one if CISA has listed a known, unresolved vulnerability as used in
 attacks. The result is recorded as `message` among the checks of the scan.
 
+## Progress
+
+`findings.closed_at` follows the status: it is set when a finding is fixed or accepted, and cleared when it is open again. The
+overview counts from it how many findings were open on each of the last 90 days (UTC), and how long repairs took.
+
+- A finding that came back counts as open without a gap, from the day it was first seen.
+- The time is as exact as the scans are frequent. Findings closed before this was recorded count as closed when they were last seen.
+- Findings of severity `info` and false positives are left out. Accepted risks count as open until somebody accepted them, and
+  do not count as repairs.
+
 ## Findings
 
 Every scanner returns `schema.Finding`: rule, title, severity, description, fix, location, evidence, CWE, CVE, CVSS and
