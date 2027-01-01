@@ -45,7 +45,7 @@ def show(rows: list[dict], columns: list[str], as_json: bool) -> None:
 
 @app.command("asset-add")
 def asset_add(kind: Annotated[str, typer.Argument(help="web, network, code or cloud")],
-              target: Annotated[str, typer.Argument(help="URL, host or range, directory, https git URL, or aws:<account id>")],
+              target: Annotated[str, typer.Argument(help="URL, host or range, directory, https git URL, aws:<account id>, image:<name:version> or image:<file>.tar")],
               authorization: Annotated[str, typer.Option(help="Who authorised the scan, and on what basis")],
               name: str = "", ports: Annotated[str | None, typer.Option(help="Network only, for example 22,80,8000-8100")] = None):
     """Register an asset and record the authorisation to scan it."""

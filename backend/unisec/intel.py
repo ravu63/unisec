@@ -7,6 +7,7 @@ import gzip
 import io
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 from cvss import CVSS2, CVSS3, CVSS4
@@ -79,6 +80,52 @@ def osv_lookup(packages: list[tuple[str, str, str, str]]) -> list[Finding]:
                     if not cache[vid].get("withdrawn"):
                         out.append(osv_finding(cache[vid], name, version, where))
     return out
+
+
+def system_lookup(ecosystem: str, packages: dict[tuple[str, str], list[str]], where: str, old: bool = False) -> tuple[list[Finding], int]:
+    """(vulnerabilities that an update of the system repairs, number of those without an update)
+
+    old: the system is no longer supported. OSV then drops the records of single CVEs; the announcements (DSA, DLA, USN) stay.
+    """
+    def ask(package: tuple[str, str]) -> tuple[dict[str, tuple[dict, list[str]]], set[str]]:
+        name, version = package
+        records, page = [], {}
+        while True:
+            r = c.post(f"{OSV}/query", json={"package": {"ecosystem": ecosystem, "name": name}, "version": version} | page)
+            r.raise_for_status()
+            records += [v for v in r.json().get("vulns", []) if not v.get("withdrawn")]
+            if not (token := r.json().get("next_page_token")):
+                break
+            page = {"page_token": token}
+        repaired, waiting = {}, set()
+        for v in sorted(records, key=lambda v: "CVE-" not in v["id"]):  # the record of a CVE knows more than an announcement
+            if "CVE-" not in v["id"] and not old:
+                continue
+            cves = set(re.findall(r"CVE-\d{4}-\d{4,}", v["id"] if "CVE-" in v["id"] else " ".join(v.get("upstream") or v.get("aliases") or [])))
+            fixed = {e["fixed"] for a in v.get("affected", []) if a.get("package", {}).get("ecosystem") == ecosystem and a["package"].get("name") == name
+                     for x in a.get("ranges", []) for e in x.get("events", []) if "fixed" in e}
+            for cve in sorted(cves):
+                if fixed:
+                    repaired.setdefault(cve, (v, sorted(fixed)))
+                else:
+                    waiting.add(cve)
+        return repaired, waiting
+
+    out, open_ = [], set()
+    with _client() as c, ThreadPoolExecutor(6) as pool:
+        for ((name, version), installed), (repaired, waiting) in zip(sorted(packages.items()), pool.map(ask, sorted(packages)), strict=True):
+            out += [_system_finding(v, cve, name, version, fixed, sorted(set(installed)), where) for cve, (v, fixed) in repaired.items()]
+            open_ |= waiting - repaired.keys()
+    return out, len(open_)
+
+
+def _system_finding(v: dict, cve: str, name: str, version: str, fixed: list[str], installed: list[str], where: str) -> Finding:
+    score = max((s for s in (cvss_score(x.get("score", "")) for x in v.get("severity", [])) if s is not None), default=None)
+    return Finding(
+        rule_id=f"image.package.{cve}", title=f"{name} {version}: {cve}", severity=severity_from_cvss(score), cve=cve, cvss=score,
+        description=(v.get("details") or "Known vulnerability.")[:2000] + f"\n\nInstalled from it: {', '.join(installed[:10])}.",
+        remediation=f"Update {name}. Fixed in: {', '.join(fixed)}.", location=where, evidence=f"{name}=={version}",
+        references=[f"https://osv.dev/vulnerability/{v['id']}"], dedup_key=f"image|{where}|{name}|{cve}")
 
 
 def nvd_lookup(services: list[tuple[str, str]]) -> list[Finding]:

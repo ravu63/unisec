@@ -1,4 +1,4 @@
-"""Cloud configuration: Terraform, Docker and Kubernetes files, or a live AWS account (read-only calls)."""
+"""Cloud configuration: Terraform, Docker and Kubernetes files, a live AWS account (read-only calls), or a container image."""
 import contextlib
 import json
 import re
@@ -13,6 +13,7 @@ from hcl2.utils import SerializationOptions
 
 from .. import config, tools
 from ..schema import CheckSkipped, Finding
+from . import image
 from .code import redact, secrets_in
 
 ANYWHERE = {"0.0.0.0/0", "::/0"}
@@ -24,6 +25,9 @@ SECRET_NAME = re.compile(r"(?i)pass(?:word|wd)?|secret|token|api_?key|private_?k
 def checks(target: str, _ports: str | None = None):
     if target.startswith("aws:"):
         yield aws_checks(target.removeprefix("aws:"))
+        return
+    if target.startswith("image:"):
+        yield image.checks(target.removeprefix("image:"))
         return
     with tools.checkout(target) as root:
         yield {

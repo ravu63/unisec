@@ -19,6 +19,8 @@
 - At most 16 addresses and 1,024 ports per network asset.
 - Dashboard users can scan `https://` git repositories. Paths on the server are refused unless they are inside
   `UNISEC_SCAN_ROOT`. Command-line users can scan any directory their own account can read.
+- Container images are read over HTTPS, from approved addresses only, also when the registry redirects to its storage. Registries
+  on the same machine may use HTTP. unisec has no registry login and does not use the one of Docker.
 - An AWS scan runs only if the credentials belong to the account that was authorised.
 
 ## Safe scanning

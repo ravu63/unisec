@@ -40,6 +40,7 @@ SCANS = [
      {"code.py.shell", "dependency.GHSA", "semgrep.python-request-to-path", "history.secret"}),
     ("cloud", "/scan/infra", None, {"terraform", "docker", "kubernetes", "checkov"},
      {"cloud.tf.ingress", "cloud.k8s.privileged", "checkov."}),
+    ("cloud", "image:nginx:1.25.0", None, {"system-age"}, {"image.system", "image.package.CVE-"}),
 ]
 session = ""
 

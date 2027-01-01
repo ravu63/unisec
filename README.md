@@ -70,7 +70,7 @@ And one for the to-do list: a sample project with seven old packages had 124 kno
 | **Web** | headers, cookies, TLS, exposed files, CORS, injected input, redirects, APIs that forget to ask for a login | Nuclei |
 | **Network** | open ports, clear-text services, databases without a login, CVEs by version | Nmap |
 | **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages | Semgrep, Gitleaks, OSV-Scanner |
-| **Cloud** | Terraform, Docker, Kubernetes, a live AWS account (read-only) | Checkov |
+| **Cloud** | Terraform, Docker, Kubernetes, outdated packages in finished images, a live AWS account (read-only) | Checkov |
 
 Every scan says which checks ran, which were skipped and which failed. A missing tool never looks like a clean result.
 
@@ -176,6 +176,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | Command | What it does |
 |---|---|
 | `unisec asset-add code ./my-project --authorization "Our own repository"` | Register something to scan, and who allowed it. Also `web`, `network`, `cloud` |
+| `unisec asset-add cloud image:nginx:1.27 --authorization "Public image that we use"` | The same for a finished Docker image |
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |

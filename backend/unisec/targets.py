@@ -104,6 +104,27 @@ def check_path(target: str, local: bool = False) -> Path:
     return path
 
 
+def check_file(target: str, local: bool = False) -> Path:
+    path = Path(os.path.realpath(target))
+    check_path(str(path.parent), local)
+    if not path.is_file():
+        raise TargetError("Target file does not exist")
+    return path
+
+
+def image_name(target: str) -> tuple[str, str, str]:
+    """(registry, repository, tag or digest) of a name as Docker writes it"""
+    part = r"[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*"
+    m = re.fullmatch(rf"(?:((?=[^/]*[.:]|localhost/)[A-Za-z0-9][A-Za-z0-9.-]*(?::\d{{1,5}})?)/)?({part}(?:/{part})*)"
+                     r"(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}))?(?:@(sha256:[0-9a-f]{64}))?", target)
+    if not m or len(target) > 500:
+        raise TargetError("Images are written image:name:version, for example image:nginx:1.27, or image:/path/to/file.tar")
+    host, repository, tag, digest = m.groups()
+    if host in (None, "docker.io", "index.docker.io"):
+        host, repository = "registry-1.docker.io", repository if "/" in repository else f"library/{repository}"
+    return host, repository, digest or tag or "latest"
+
+
 def validate(kind: str, target: str, ports: str | None = None, local: bool = False) -> str:
     """Check a target when it is registered; returns the form to store."""
     target = target.strip()
@@ -119,6 +140,12 @@ def validate(kind: str, target: str, ports: str | None = None, local: bool = Fal
         if not re.fullmatch(r"aws:\d{12}", target):
             raise TargetError("AWS targets are written aws:<12-digit account id>")
         return target
+    if kind == "cloud" and target.startswith("image:"):
+        name = target.removeprefix("image:").strip()
+        if name.endswith(".tar"):
+            return f"image:{check_file(name, local)}"
+        resolve(image_name(name)[0].split(":")[0])
+        return f"image:{name}"
     if is_git_url(target):
         return web_url(target)[0]
     return str(check_path(target, local))

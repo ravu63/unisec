@@ -99,7 +99,7 @@ No check understands an application's logic, such as a password reset that forge
 
 ## Cloud (`scanners/cloud.py`)
 
-Target: a directory or git URL with configuration files, or `aws:<account id>`.
+Target: a directory or git URL with configuration files, `aws:<account id>`, or a finished container image (see below).
 
 | Check | Looks for |
 |---|---|
@@ -119,6 +119,29 @@ AWS credentials come from the usual AWS environment variables or profile. Use th
 
 Limits: Terraform variables and modules are not evaluated, and Helm templates are not rendered. The free edition of Checkov
 gives no severity, so its findings are shown as `medium`. Only AWS is supported as a live cloud account.
+
+### Container images (`scanners/image.py`)
+
+Target: `image:nginx:1.27`, `image:ghcr.io/you/app:1.0`, or `image:/path/app.tar` for a file made with
+`docker save -o app.tar NAME`. Files on the server need `UNISEC_SCAN_ROOT`, like other paths.
+
+| Check | Looks for |
+|---|---|
+| `system-age` | An image built on a system that gets no more security updates |
+| `system-packages` | Known vulnerabilities in system packages for which an update exists |
+
+unisec reads the package list out of the image itself. It needs no Docker, never starts the image, and writes nothing to
+disk. It reads the whole image from the registry, so a large one takes a few minutes.
+
+- Debian, Ubuntu and Alpine only. Other systems, such as Red Hat or Amazon Linux, end as `skipped`, and the scan fails
+  because nothing was checked.
+- Vulnerabilities without an update are counted in one finding, not listed: a rebuild does not help against them.
+- When support for a system has ended, its flaws are no longer listed completely. `system-packages` then uses the old
+  announcements, which give no severity (shown as `medium`), and always ends as `partial`.
+- Of an image for several processors, the amd64 version is read.
+
+Not checked: what the program brings along, such as Python or npm packages (scan its source as `code`), programs copied in by
+hand, and images that need a login or are packed with zstd. Save those to a file. The support dates are a table in the code.
 
 ## What to do with the findings
 

@@ -21,7 +21,7 @@ const HINT: Record<string, string> = {
   web: "https://example.com/",
   network: "host.example.com or 203.0.113.0/28",
   code: "https://github.com/you/repo or a server directory",
-  cloud: "Git URL, server directory, or aws:123456789012",
+  cloud: "Git URL, server directory, aws:123456789012, or image:nginx:1.27",
 };
 const REPEAT = [{ value: "off", label: "No automatic scans" }, { value: "daily", label: "Scan every day" }, { value: "weekly", label: "Scan every week" }, { value: "monthly", label: "Scan every 30 days" }];
 const WHO = "Who authorised this scan, and on what basis?";

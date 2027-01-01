@@ -1,5 +1,6 @@
 """What to do about the findings, in order. Built from stored findings only, without the AI assistant."""
 import re
+from collections import Counter
 from pathlib import PurePosixPath
 
 from packaging.version import InvalidVersion, Version
@@ -76,12 +77,15 @@ def _problems(fs: list[FindingRow]) -> list[dict]:
     for f in fs:
         if f.rule_id.startswith("dependency."):
             key = ("packages", f.location)
+        elif f.rule_id.startswith("image.package."):
+            key = ("image", f.location)
         elif f.rule_id.startswith("cve."):
             key = ("service", f.evidence)
         else:  # "Public storage bucket: <name>": the name belongs to the place, not to the problem
             key = ("problem", f.rule_id, f.title if f.asset.kind == "code" else f.title.split(": ", 1)[0])
         groups.setdefault(key, []).append(f)
     steps = [_packages(key[1], found) if key[0] == "packages" else _service(key[1], found) if key[0] == "service"
+             else _image(key[1], found) if key[0] == "image"
              else _step(key[2], _attacks(found) + found[0].remediation, found, _link(found[0])) for key, found in groups.items()]
     sizes = [len(found) for found in groups.values()]
     chance = [max(f.epss or 0 for f in found) for found in groups.values()]
@@ -116,6 +120,16 @@ def _service(evidence: str, fs: list[FindingRow]) -> dict:
                  f"{', '.join(f.cve for f in sorted(fs, key=lambda f: (not f.exploited, -(f.cvss or 0)))[:3] if f.cve)}. Install the newest version from your "
                  "system or vendor. If that is a Linux distribution's package, it may be fixed already without a new version number: "
                  "check its changelog, then mark the findings as false positives.", fs, _link(fs[0]))
+
+
+def _image(name: str, fs: list[FindingRow]) -> dict:
+    counts = Counter(f.evidence.replace("==", " ") for f in fs)
+    lines = [f"{package}: {n}" for package, n in counts.most_common()]
+    return _step(f"Rebuild {name} with updated system packages", f"{_attacks(fs)}{_known(fs)} in {len(counts)} packages, and updates exist for all of them. "
+                 "Build again with: docker build --pull --no-cache. That fetches the newest version of the base image. If the next scan still finds "
+                 "them, take a newer base image, or add a line to the Dockerfile after FROM: RUN apt-get update && apt-get upgrade -y on Debian "
+                 "and Ubuntu, RUN apk upgrade --no-cache on Alpine. Then replace the running containers: they keep the old packages. If the image "
+                 "is not yours, use its newest version.", fs, None, [{"name": "packages and number of vulnerabilities", "content": "\n".join(lines)}])
 
 
 def _packages(path: str, fs: list[FindingRow]) -> dict:
