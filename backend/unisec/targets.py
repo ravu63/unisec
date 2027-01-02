@@ -125,6 +125,14 @@ def image_name(target: str) -> tuple[str, str, str]:
     return host, repository, digest or tag or "latest"
 
 
+def package_name(target: str) -> tuple[str, str, str]:
+    """(npm or pypi, name, version or nothing) of npm:name@1.0 or pypi:name==1.0"""
+    m = re.fullmatch(r"(npm|pypi):((?:@[a-z0-9~_.-]+/)?[A-Za-z0-9~_.-]+)(?:(?:@|==)([A-Za-z0-9.!+_-]+))?", target.strip())
+    if not m or len(target) > 300 or ".." in m[2] or m[2].startswith("@") and m[1] == "pypi":
+        raise TargetError("Packages are written npm:name, npm:name@1.0.0 or pypi:name==1.0.0")
+    return m[1], m[2], m[3] or ""
+
+
 def validate(kind: str, target: str, ports: str | None = None, local: bool = False) -> str:
     """Check a target when it is registered; returns the form to store."""
     target = target.strip()

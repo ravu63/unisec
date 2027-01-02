@@ -29,6 +29,8 @@ CODE = {".py", ".pyw", ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".t
 # An attacker can choose these names too, so findings there are one level lower and not hidden.
 SAMPLE = re.compile(r"(?i)(?:^|/)(?:tests?|__tests__|testdata|__fixtures__|__mocks__|e2e|specs?|fixtures?|examples?|samples?|docs?|challenges?|dist|build|vendor|third[_-]?party)(?:/|$)"
                     r"|\.(?:test|spec)\.\w+$|\.yara?$")
+# in a package, dist/ is not a by-product but the program itself
+PACKAGE_SAMPLE = re.compile(SAMPLE.pattern.replace("|dist|build|", "|"))
 ORDERS_TEXT = re.compile(r"(?i)^\.claude/rules/.*\.md$")
 
 # --- commands -------------------------------------------------------------------------------------------------
@@ -235,12 +237,13 @@ def _lower(severity: str, by: int = 1) -> str:
 class Report:
     """One finding for each rule, file and text, and only the worst five of a rule in one file."""
 
-    def __init__(self):
+    def __init__(self, sample: re.Pattern = SAMPLE):
+        self.sample = sample
         self.found: dict[tuple[str, str, str], Finding] = {}
 
     def add(self, rule: str, severity: str, title: str, path: str, line: int, desc: str, fix: str, evidence: str = "", sample: bool = True, same: str | None = None) -> None:
         """same: what makes this the same finding in the next scan. Default: the evidence."""
-        if sample and SAMPLE.search(path):
+        if sample and self.sample.search(path):
             severity = _lower(severity)
             desc += " Rated one level lower because of the folder it is in: tests, examples and bundled code often look like this."
         key = (rule, path, hashlib.sha256((evidence if same is None else same).strip().encode("utf-8", "replace")).hexdigest()[:16])
@@ -619,8 +622,9 @@ def _orders(repo: Repo, path: str, text: str, out: Report, loaded: set[str]) -> 
 
 # --- the check ------------------------------------------------------------------------------------------------
 
-def scan(root: Path) -> tuple[Repo, list[Finding]]:
-    repo, out = starts.read(root), Report()
+def scan(root: Path, package: str = "") -> tuple[Repo, list[Finding]]:
+    """package: the folder holds a package of npm or PyPI, as it is installed"""
+    repo, out = starts.read(root, {".git"} if package else starts.NOT_OURS), Report(PACKAGE_SAMPLE if package else SAMPLE)  # a package also brings its node_modules along
 
     def attempt(path: str, step, *args, all_files: bool = False) -> None:
         """One odd file must not hide what the others contain."""
@@ -634,6 +638,8 @@ def scan(root: Path) -> tuple[Repo, list[Finding]]:
                 repo.stopped = f"the step for {path} failed"
     attempt("start commands", starts.find, repo, all_files=True)
     attempt("start commands", starts.inside_packages, repo, all_files=True)
+    if package:  # npm runs only these three for a package from the registry; the others belong to its developers
+        repo.starts = [s for s in repo.starts if not s.when.startswith(("npm install", "composer")) or re.fullmatch(r"(?:(?:.+/)?node_modules/(?:@[^/]+/)?[^/]+/)?package\.json", s.file) and re.search(r"\((?:pre|post)?install\b", s.when)]
     loaded: set[str] = set()
     attempt("CLAUDE.md", tokens.with_imports, repo, "CLAUDE.md", 4, loaded, all_files=True)
     until = time.monotonic() + MAX_SECONDS
@@ -704,13 +710,18 @@ def _signs(looked) -> list[Finding]:
     return found
 
 
-def checks_for(root: Path) -> dict:
-    looked = lru_cache(maxsize=1)(lambda: scan(root))
+def checks_for(root: Path, looked=None) -> dict:
+    looked = looked or lru_cache(maxsize=1)(lambda: scan(root))
     return {"trust": lambda: _signs(looked()), "trust-overview": lambda: [overview(looked()[0])], "ai-tokens": lambda: tokens.estimate(looked()[0])}
 
 
 @contextlib.contextmanager
 def checks(target: str, _ports: str | None = None):
     """For a first look at a repository of somebody else: its latest commit, and only what this module and the malware lists say."""
+    if target.startswith(("npm:", "pypi:")):
+        from . import package  # here, because it uses this module
+        with package.checks(target) as found:
+            yield found
+        return
     with tools.checkout(target) as root:
         yield checks_for(root) | {"malicious-packages": lambda: [f for f in code.dependencies(root) if f.rule_id.startswith("malicious.") or f.rule_id == "dependency.unread"]}

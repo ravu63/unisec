@@ -60,7 +60,7 @@ def size_text(n: int) -> str:
     return f"{n / 1e6:.1f} MB" if n >= 100_000 else f"{max(1, n // 1000)} kB"
 
 
-def read(root: Path) -> Repo:
+def read(root: Path, skip: set[str] = NOT_OURS) -> Repo:
     """Every file, also in the folders and sizes that the other checks leave out: those are hiding places."""
     repo, total, files = Repo(root), 0, []
     def closed(e: OSError) -> None:
@@ -70,11 +70,11 @@ def read(root: Path) -> Repo:
     for base, dirs, names in os.walk(root, onerror=closed):
         rel = lambda n, base=base: Path(base, n).relative_to(root).as_posix()
         for d in sorted(dirs):
-            if d in NOT_OURS - {".git"}:
+            if d in skip - {".git"}:
                 repo.unread.append(f"{rel(d)}/ (installed packages)")
             elif os.path.islink(os.path.join(base, d)):
                 _link(repo, rel(d), Path(base, d))
-        dirs[:] = sorted(d for d in dirs if d not in NOT_OURS and not os.path.islink(os.path.join(base, d)))
+        dirs[:] = sorted(d for d in dirs if d not in skip and not os.path.islink(os.path.join(base, d)))
         for n in sorted(names):
             p, path = Path(base, n), rel(n)
             repo.names[path.lower()] = path

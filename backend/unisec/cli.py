@@ -160,17 +160,17 @@ def check(path: str, authorization: Annotated[str, typer.Option(help="Who author
 
 
 @app.command()
-def trust(target: Annotated[str, typer.Argument(help="https git address, or a directory")],
+def trust(target: Annotated[str, typer.Argument(help="https git address, a directory, or a package such as npm:name@1.0.0 or pypi:name")],
           authorization: Annotated[str, typer.Option(help="Who allowed reading it, for example: public repository that I want to use")], as_json: Json = False):
-    """Look for signs of malicious code in a repository before you use it, and estimate what AI tools load from it. Runs and stores nothing."""
+    """Look for signs of malicious code in a repository or package before you use it, and estimate what AI tools load from it. Runs and stores nothing."""
     if len(authorization.strip()) < 10:
         raise typer.BadParameter("--authorization must say who allowed the scan, and why")
     typer.echo(f"Authorised by: {authorization.strip()}", err=True)
     try:
-        found, outcome = engine.collect("trust", targets.validate("code", target, local=True))
+        found, outcome = engine.collect("trust", target if target.startswith(("npm:", "pypi:")) else targets.validate("code", target, local=True))
     except (targets.TargetError, CheckSkipped) as e:
         raise service.Problem(str(e)) from e
-    unfinished = UNFINISHED in outcome.get("trust", "") or any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages"))
+    unfinished = any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source")) or any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source"))
     # a check that broke off must never look like a clean result
     result = verdict(found) if not unfinished or "strong" in verdict(found) else "unknown, because the check did not finish"
     if as_json:
@@ -189,7 +189,7 @@ def trust(target: Annotated[str, typer.Argument(help="https git address, or a di
     for name, text in outcome.items():
         if text != "ok":
             typer.echo(f"{name}: {text}", err=True)
-    if any(text.startswith("error") for text in outcome.values()):
+    if any(text.startswith("error") for text in outcome.values()) or unfinished and target.startswith(("npm:", "pypi:")):
         raise typer.Exit(1)
 
 

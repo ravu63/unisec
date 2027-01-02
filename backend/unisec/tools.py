@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from . import targets
@@ -81,6 +81,45 @@ def checkout(target: str, history: bool = False) -> Iterator[Path]:
         else:
             raise targets.TargetError(f"git clone failed: {problem}")
         yield dest
+
+
+PROTOCOL = "https"
+
+
+@contextlib.contextmanager
+def git_files(url: str, choose: Callable[[dict[str, str]], list[str]]) -> Iterator[tuple[str, dict[str, str], Callable[[str], str]]]:
+    """(commit or tag, path -> fingerprint, function that gets the text of a fingerprint) of a repository, without downloading its files.
+
+    choose: receives the tags, and returns commits and tags to try. The first is empty if none of them exists.
+    """
+    targets.web_url(url)
+    env = {k: v for k, v in os.environ.items() if not k.startswith((*SECRET_ENV, "GIT_"))}
+    env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": PROTOCOL, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        def git(*args: str, timeout: int = 180) -> subprocess.CompletedProcess:
+            try:
+                return limited(["git", "-C", d, "-c", "credential.helper=", *args], timeout, env=env)
+            except subprocess.TimeoutExpired as e:
+                raise RuntimeError("the source took too long") from e
+
+        def must(*args: str) -> str:
+            p = git(*args)
+            if p.returncode:
+                raise RuntimeError(f"the source could not be read: {p.stderr.strip()[-200:]}")
+            return p.stdout
+        must("init", "--quiet", "--bare", "--template=", d)
+        for key, value in (("remote.origin.url", url), ("remote.origin.promisor", "true"), ("remote.origin.partialclonefilter", "blob:none"), ("extensions.partialclone", "origin"), ("core.repositoryformatversion", "1")):
+            must("config", key, value)
+        tags = {name: commit for commit, _, name in (x.partition("\t") for x in must("ls-remote", "--tags", "origin").splitlines())}
+        for ref in choose(tags):
+            p = git("fetch", "--quiet", "--depth", "1", "--filter=blob:none", "--no-tags", "origin", ref)
+            if not p.returncode:
+                listed = (x.partition("\t") for x in must("ls-tree", "-r", "-z", "FETCH_HEAD").split("\0") if x)
+                yield ref, {path: what.split(" ")[2] for what, _, path in listed}, lambda blob: must("cat-file", "blob", blob)
+                return
+            if not re.search(r"not our ref|couldn't find remote ref|unadvertised", p.stderr):
+                raise RuntimeError(f"the source could not be read: {p.stderr.strip()[-200:]}")
+        yield "", {}, must
 
 
 @contextlib.contextmanager

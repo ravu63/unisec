@@ -122,6 +122,26 @@ unisec trust https://github.com/somebody/project --authorization "Public reposit
 | Traps for AI assistants | Orders in invisible characters or comments, traffic sent to another server, approval switched off |
 | Recorded malware | Exact package versions that [OSV](https://osv.dev) lists as malicious |
 
+**Packages.** `unisec trust npm:name`, `npm:name@1.0.0` or `pypi:name==1.0.0` checks what would really be installed (`scanners/package.py`).
+It downloads the package from the registry, compares the checksum, unpacks it and applies the same signs, also to packages that are bundled in it. Of PyPI it reads the source
+archive, the wheel for every system and one for your system. Then it compares the files with the public source of this version, by their
+fingerprints, and changed programs line by line:
+
+| Difference | Rated |
+|---|---|
+| A script runs on installation, and the source has none. Also a `binding.gyp`, which npm runs by itself | high |
+| Lines were added to a program that is otherwise the same as its source | medium |
+| The named source does not contain the package, and something runs on installation | medium |
+| A program that starts on installation is a completely different one in the source | medium; low in folders for built files |
+| Another package is needed than in the source | low |
+| The script on installation is another one, or its program is not in the source | low: many projects build it |
+| Files that are not in the source, or were built from it | named, not rated |
+
+The source must be on GitHub, GitLab, Codeberg or Bitbucket, and have a tag or commit for the version. Otherwise the result says that it
+was not compared. Without a tag it uses the commit that the package names, which can belong to a copy of the project by somebody else. A
+program that does not start by itself and was rewritten completely is named, not rated. If an archive cannot be read to its end, or more
+than 300 files of the source would be needed, the result is *unknown*. The names of the package and its source are sent to the registry, OSV and the code host.
+
 **The result** is one of three: *strong warning signs*, *points to check*, or *no known warning signs in what could be read*. It is
 never "safe". A sign says what a file does, not that its author means harm. The overview lists what starts by itself, and the files
 that were not read: too large, binary (except pictures, fonts, sound and video), or not understood. If the check or the
@@ -134,8 +154,8 @@ or limits.
 
 **Limits**
 
-- It reads the latest commit. It does not see downloads on a release page, other branches, the code of the packages that a project
-  installs, or what a server sends later. Files over 5 MB, binary files, files kept in
+- It reads the latest commit. It does not see downloads on a release page, other branches, the code of the further packages that a
+  project or package installs, or what a server sends later. Files over 5 MB, binary files, files kept in
   Git LFS and submodules are named, not read. Of folders with installed packages, such as a committed `node_modules`, it reads only
   files that a command starts, and it does not look for lock files there.
 - Links inside the repository are followed, links out of it are not.
