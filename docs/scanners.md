@@ -81,6 +81,8 @@ download is scanned without its history.
 
 | Check | Looks for |
 |---|---|
+| `trust`, `trust-overview` | Signs that the repository itself is malicious (see [below](#can-this-repository-be-trusted)) |
+| `ai-tokens` | Estimated tokens that AI coding tools load from it, and settings that waste them |
 | `code-patterns` | Injection, unsafe deserialisation, disabled TLS checks, weak hashes and more, in Python, JavaScript/TypeScript, Java and Go |
 | `secrets` | Keys, tokens, private keys, passwords in assignments and URLs |
 | `history` | Secrets that were removed from the files but are still in a Git commit of any branch, and committed databases |
@@ -98,6 +100,53 @@ top directory of the repository, and misses secrets added only while resolving a
 `UNISEC_SEMGREP_CONFIG=p/default` after reading the licence of those rules.
 
 No check understands an application's logic, such as a password reset that forgets to verify a code. Review that by hand.
+
+### Can this repository be trusted?
+
+`scanners/trust.py`, with `starts.py` and `tokens.py`, reads a repository that you have not used yet. Every code scan includes it. For a quick first look at somebody
+else's project, without storing anything:
+
+```sh
+unisec trust https://github.com/somebody/project --authorization "Public repository that I want to use"
+```
+
+**What it looks for**
+
+| Sign | Examples |
+|---|---|
+| Something starts by itself and downloads code, hides it, sends keys away or opens a remote shell | npm install scripts, VS Code tasks and workspaces, hooks, plugins and tool servers of AI assistants, development containers, direnv, Composer |
+| Something starts by itself that nobody can read | One enormous line, a binary file, a "font" that is run as a program |
+| Hidden code | Decoded or downloaded and run, pushed off the screen by hundreds of blanks, invisible characters, scrambled configuration files |
+| Theft | One file that reads keys, browser passwords or wallets and sends data to a fixed receiver |
+| Traps for people | Encoded commands to paste, a password for a downloaded archive |
+| Traps for AI assistants | Orders in invisible characters or comments, traffic sent to another server, approval switched off |
+| Recorded malware | Exact package versions that [OSV](https://osv.dev) lists as malicious |
+
+**The result** is one of three: *strong warning signs*, *points to check*, or *no known warning signs in what could be read*. It is
+never "safe". A sign says what a file does, not that its author means harm. The overview lists what starts by itself, and the files
+that were not read: too large, binary (except pictures, fonts, sound and video), or not understood. If the check or the
+lookup of recorded malware breaks off, or takes more than 20 minutes, the result is *unknown*.
+
+**Tokens.** The estimate counts the instruction files that Claude Code, Codex, Gemini CLI, Cursor and GitHub Copilot load at the
+start of every session, separately from files that are read only when used. It is a range from the length of the text. Reported as
+waste: start files of more than 40,000 characters, files that are mostly repetition, and committed settings that switch off caches
+or limits.
+
+**Limits**
+
+- It reads the latest commit. It does not see downloads on a release page, other branches, the code of the packages that a project
+  installs, or what a server sends later. Files over 5 MB, binary files, files kept in
+  Git LFS and submodules are named, not read. Of folders with installed packages, such as a committed `node_modules`, it reads only
+  files that a command starts, and it does not look for lock files there.
+- Links inside the repository are followed, links out of it are not.
+- Whoever knows the rules can avoid them. Malicious code without any of these signs is not found.
+- Known gaps: a password for an archive written in a table, scripts started through a helper with its own options (`npx -p name file`),
+  hooks that a plugin keeps in a file with another name, and a key that is read on one line of a shell script and sent on the next.
+- If a repository has more than 400 MB of text, settings and programs are read first, and the rest is named as not read.
+- Common habits of honest projects are not reported: `curl | sh` in a README, the mere existence of install scripts or hooks, minified
+  bundles. AI calls in endless loops are not reported either, because most honest chat programs look the same.
+- In folders for tests, examples, documentation and bundled code a sign counts one level less.
+- AI tools change quickly. The list of files that they load is from January 2027.
 
 ## Cloud (`scanners/cloud.py`)
 
@@ -174,11 +223,13 @@ as `yarn.lock`, the check ends as `partial`. For an image it has the system pack
 The findings page and `unisec suggest ASSET` show an ordered plan for each asset. It is made from the unresolved findings
 alone, without the AI assistant, and leaves out findings of severity `info`.
 
-1. **Leaked credentials**: which one to replace and where, then how to clean the files and the Git history. unisec does not
+1. **Danger from the code itself**: recorded malware among the packages, and strong signs that a repository is malicious. For your
+   own project, mark what is intended as an accepted risk.
+2. **Leaked credentials**: which one to replace and where, then how to clean the files and the Git history. unisec does not
    store the credentials, so the plan finds them in the history by the text around them.
-2. **What attackers already use**: vulnerabilities on [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
+3. **What attackers already use**: vulnerabilities on [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)
    of flaws seen in real attacks, whatever their severity.
-3. **Everything else, by severity.** Within a severity, the more likely attack comes first, by its
+4. **Everything else, by severity.** Within a severity, the more likely attack comes first, by its
    [EPSS](https://www.first.org/epss/) score: the chance of an attack somewhere in the next 30 days.
 
 There is one step for each kind of problem, one for each outdated service, and one upgrade list for each dependency file. A

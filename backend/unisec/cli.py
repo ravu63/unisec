@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from . import advice, ai, auth, engine, jobs, notify, reports, review, service, targets
 from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
+from .scanners.trust import UNFINISHED, clean, verdict
 from .schema import SEVERITIES, CheckSkipped
 
 app = typer.Typer(no_args_is_help=True, help="Unified vulnerability scanner. Scan only what you are authorised to scan.")
@@ -19,10 +20,11 @@ Json = Annotated[bool, typer.Option("--json", help="Machine-readable output")]
 
 
 @app.callback()
-def setup():
+def setup(ctx: typer.Context):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    init_db()
+    if ctx.invoked_subcommand not in ("trust", "check"):  # these store nothing, and may run in a stranger's folder
+        init_db()
 
 
 def actor() -> str:
@@ -158,6 +160,40 @@ def check(path: str, authorization: Annotated[str, typer.Option(help="Who author
 
 
 @app.command()
+def trust(target: Annotated[str, typer.Argument(help="https git address, or a directory")],
+          authorization: Annotated[str, typer.Option(help="Who allowed reading it, for example: public repository that I want to use")], as_json: Json = False):
+    """Look for signs of malicious code in a repository before you use it, and estimate what AI tools load from it. Runs and stores nothing."""
+    if len(authorization.strip()) < 10:
+        raise typer.BadParameter("--authorization must say who allowed the scan, and why")
+    typer.echo(f"Authorised by: {authorization.strip()}", err=True)
+    try:
+        found, outcome = engine.collect("trust", targets.validate("code", target, local=True))
+    except (targets.TargetError, CheckSkipped) as e:
+        raise service.Problem(str(e)) from e
+    unfinished = UNFINISHED in outcome.get("trust", "") or any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages"))
+    # a check that broke off must never look like a clean result
+    result = verdict(found) if not unfinished or "strong" in verdict(found) else "unknown, because the check did not finish"
+    if as_json:
+        typer.echo(json.dumps({"result": result, "checks": outcome, "findings": [f.model_dump() for f in found]}, indent=2, ensure_ascii=False))
+    else:
+        overviews = [f for f in found if f.rule_id.endswith(".overview")]
+        for f in found:
+            if f not in overviews:
+                typer.echo("  ".join([typer.style(f.severity, fg=COLOR[f.severity]), clean(f.title, 500), clean(f.location, 1000)]))
+                typer.echo(f"   {clean(f.description, 2000)}" + (f"\n   > {clean(f.evidence, 1000)}" if f.evidence else ""))
+        for f in sorted(overviews, key=lambda f: f.rule_id, reverse=True):
+            typer.echo(f"\n{f.title}\n{f.evidence}\n{f.description}")
+        typer.secho(f"\nResult: {result}", bold=True)
+        if (why := outcome.get("malicious-packages", "")).startswith("skipped"):
+            typer.echo(f"Packages were not compared with the list of recorded malware: {clean(why.removeprefix('skipped: '), 300)}")
+    for name, text in outcome.items():
+        if text != "ok":
+            typer.echo(f"{name}: {text}", err=True)
+    if any(text.startswith("error") for text in outcome.values()):
+        raise typer.Exit(1)
+
+
+@app.command()
 def scans(as_json: Json = False):
     """Show the scan history."""
     with session() as db:
@@ -261,7 +297,7 @@ def init_database():
 
 def main():
     try:
-        app()
+        app(windows_expand_args=False)  # --exclude "tests/*" is a pattern for us, also on Windows
     except (service.Problem, NewerDatabase) as e:
         typer.secho(str(e), fg="red", err=True)
         sys.exit(1)

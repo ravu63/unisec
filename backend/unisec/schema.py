@@ -51,9 +51,10 @@ def severity_from_cvss(score: float | None) -> Severity:
 class CheckPartial(Exception):
     """A check that found things but did not get everywhere. What it did not see again may still be there."""
 
-    def __init__(self, reason: str, findings: list[Finding]):
+    def __init__(self, reason: str, findings: list[Finding], unseen: set[str] | None = None):
         super().__init__(reason)
         self.findings = findings
+        self.unseen = unseen  # the only places that were not seen, if that is known
 
 
 class CheckSkipped(Exception):

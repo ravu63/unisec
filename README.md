@@ -145,6 +145,16 @@ docker compose up -d --build
 
 With ready-made images, raise `UNISEC_VERSION` in `.env` instead of building.
 
+## Before you trust a stranger's code
+
+Found a repository, a plugin or a skill for your AI assistant? Look before you install.
+
+```sh
+unisec trust https://github.com/somebody/project --authorization "Public repository that I want to use"
+```
+
+It lists what would start by itself, and looks for hidden code, theft of keys, traps for AI assistants and recorded malware. It also estimates how many tokens AI tools load from it. Nothing is run. The answer is never "safe", only "no known warning signs": clever malware hides, so [know the limits](docs/scanners.md#can-this-repository-be-trusted).
+
 ## While you sleep
 
 Set an asset to scan every day, week or month, and forget about it. unisec writes when something **new** turns up, not to say that all is well. It also writes when a scan stops working, and when attackers start to use a flaw you already know about.
@@ -197,6 +207,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
+| `unisec trust https://github.com/a/b --authorization "I want to use it"` | Signs of malicious code, before you install something |
 | `unisec components 1 app.cdx.json` | Every package with its licence, as a standard list (SBOM) |
 | `unisec schedule 1 weekly` | Scan it by itself from now on |
 | `unisec suggest 1` | What to do first |

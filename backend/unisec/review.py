@@ -2,7 +2,6 @@
 import html
 import json
 import re
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -50,7 +49,7 @@ def review(path: str, base: str | None = None, exclude: tuple[str, ...] = ()) ->
 def _scan(root: Path, tips: set[str] | None) -> tuple[list[Finding], list[str]]:
     found, problems = [], []
     for kind in ("code", "cloud"):
-        some, outcome = engine.collect(kind, str(root), skip=("history", "components"))
+        some, outcome = engine.collect(kind, str(root), skip=("history", "components", "trust-overview", "ai-tokens"))
         found += some
         problems += [f"{name}: {result}" for name, result in outcome.items() if result.startswith("error")]
     if tips:
@@ -71,15 +70,19 @@ def compare(was: list[Finding], now: list[Finding], before: Path, root: Path) ->
     old, new = {_key(f) for f in was}, []
     old_secrets = {v for _, text in tools.files(before) for line in text.splitlines() for _, v in code.secrets_in(line[:2000])}
     current = {_key(f) for f in now}
-    gone = Counter(_content(f) for f in was if _key(f) not in current)
+    gone: dict[tuple, list[int]] = {}
+    for f in was:
+        if _key(f) not in current:
+            gone.setdefault(_content(f), []).append(SEVERITIES.index(f.severity))
     for f in now:
         values = _secrets_at(root, f) if f.rule_id == "secret" else set()
         if values:
             if values - old_secrets:
                 new.append(f)
         elif _key(f) not in old:
-            if gone[_content(f)] > 0:
-                gone[_content(f)] -= 1
+            same = [r for r in gone.get(_content(f), []) if r <= SEVERITIES.index(f.severity)]
+            if same:
+                gone[_content(f)].remove(same[-1])
             else:
                 new.append(f)
     return new
@@ -92,7 +95,7 @@ def _key(f: Finding) -> tuple | str:
 
 
 def _content(f: Finding) -> tuple:
-    return f.rule_id, f.title, f.evidence
+    return f.rule_id, f.title, f.evidence, f.dedup_key.rpartition("|")[2] if f.rule_id.startswith("trust.") else ""
 
 
 def _secrets_at(root: Path, f: Finding) -> set[str]:

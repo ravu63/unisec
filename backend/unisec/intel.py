@@ -51,6 +51,14 @@ def osv_finding(v: dict, name: str, version: str, where: str) -> Finding:
         cve = named.pop()
     fixed = sorted({e["fixed"] for a in v.get("affected", []) if a.get("package", {}).get("name", "").lower() == name.lower()
                     for r in a.get("ranges", []) if r.get("type") != "GIT" for e in r.get("events", []) if "fixed" in e})
+    if any(i.startswith("MAL-") for i in ids) or "CWE-506" in (extra.get("cwe_ids") or []):  # not a flaw: the package itself is an attack
+        # often one hijacked version of an honest package
+        advice = f"Do not install {name} {version}. Remove this version. The record lists {', '.join(fixed)} as fixed." if fixed else f"Do not install {name}. Remove it."
+        return Finding(
+            rule_id=f"malicious.{v['id']}", title=f"Malicious package: {name} {version}", severity="critical", cwe="CWE-506", cve=cve, cvss=score, location=where,
+            description=(v.get("details") or v.get("summary") or "Recorded as malicious.")[:2000], evidence=f"{name}=={version}",
+            remediation=f"{advice} If it is installed somewhere, treat all keys and passwords on that computer as stolen.",
+            references=[f"https://osv.dev/vulnerability/{v['id']}"], dedup_key=f"malicious|{where}|{name.lower()}|{version}")
     return Finding(
         rule_id=f"dependency.{v['id']}", title=f"{name} {version}: {v.get('summary') or cve or v['id']}",
         severity=severity_from_cvss(score if score is not None else WORDS.get(word)),

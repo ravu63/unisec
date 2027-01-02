@@ -125,8 +125,9 @@ def line_key(lines: list[str], n: int) -> str:
 
 @contextlib.contextmanager
 def checks(target: str, _ports: str | None = None):
+    from . import trust  # here, because it uses this module
     with tools.checkout(target, history=True) as root:
-        yield {
+        yield trust.checks_for(root) | {
             "code-patterns": lambda: patterns(root),
             "secrets": lambda: secrets(root),
             "history": lambda: history(root),
@@ -241,8 +242,14 @@ def _requirements(text):
                 yield "PyPI", req.name, pins[0]
 
 
+def parse_toml(text: str) -> dict:
+    if re.search(r"(?:[\w\"'-]{1,50}\s{0,5}\.\s{0,5}){100}", text):  # a key with so many parts keeps tomllib busy for minutes
+        raise ValueError("a key with too many parts")
+    return tomllib.loads(text)
+
+
 def _toml_lock(text):
-    for p in tomllib.loads(text).get("package", []):
+    for p in parse_toml(text).get("package", []):
         if p.get("version") and not {"virtual", "editable", "directory", "path"} & set(p.get("source", {})):
             yield "PyPI", p["name"], p["version"]
 
@@ -286,14 +293,17 @@ OTHER_LOCKS = {"yarn.lock", "pnpm-lock.yaml", "Pipfile.lock", "build.gradle", "b
 def packages(root: Path) -> tuple[list[tuple[str, str, str, str]], list[str]]:
     """Exact versions found, and files that could not be read."""
     found, unread = set(), []
-    for path, text in tools.files(root):
+    for path, text in tools.files(root, 5_000_000):
         name = Path(path).name
         parse = LOCKFILES.get(name) or (_requirements if re.fullmatch(r"requirements.*\.txt", name) else None)
         if name in OTHER_LOCKS:
             unread.append(path)
         elif parse:
             try:
-                found |= {(*p, path) for p in parse(text) if p[2]}
+                some = {(*p, path) for p in parse(text) if p[2]}
+                found |= {p for p in some if all(isinstance(x, str) for x in p)}
+                if any(not isinstance(x, str) for p in some for x in p):
+                    unread.append(path)
             except (ValueError, ElementTree.ParseError, AttributeError, KeyError, TypeError):
                 unread.append(path)
     return sorted(found), unread

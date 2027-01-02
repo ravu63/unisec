@@ -56,8 +56,11 @@ def suggest(rows: list[FindingRow]) -> list[dict]:
             by_asset.setdefault(f.asset_id, []).append(f)
     plans = []
     for i, fs in by_asset.items():
+        malware = [f for f in fs if f.rule_id.startswith("malicious.")]
+        danger = [f for f in fs if f.rule_id.startswith("trust.") and f.severity in ("critical", "high")]
         leaks = [f for f in fs if is_leak(f)]
-        steps = (_leaks(leaks) if leaks else []) + _problems([f for f in fs if not is_leak(f)])
+        steps = [_step(f.title, f.remediation, [f], _link(f)) for f in malware] + ([_danger(danger)] if danger else []) + (_leaks(leaks) if leaks else [])
+        steps += _problems([f for f in fs if f not in leaks and f not in danger and f not in malware])
         steps.append(_step("Scan again", "Findings that are gone are marked as fixed by themselves."))
         plans.append({"asset_id": i, "asset": fs[0].asset.name, "leaks": len(leaks), "findings": len(fs), "steps": steps})
     return plans
@@ -69,6 +72,12 @@ def _step(title: str, text: str, fs: list[FindingRow] = (), link: str | None = N
         places = [*places[:MAX_PLACES], f"and {len(places) - MAX_PLACES} more"]
     return {"title": title, "text": text, "severity": min((f.severity for f in fs), key=SEVERITIES.index, default=None),
             "exploited": any(f.exploited for f in fs), "places": places, "link": link, "code": list(code)}
+
+
+def _danger(fs: list[FindingRow]) -> dict:
+    return _step("Do not install, open or run this yet", f"{'; '.join(dict.fromkeys(f.title for f in fs))}. Read these places first, in a plain text viewer or on the website "
+                 "where the code came from. If you cannot explain what they do, do not use it. If you already ran it, disconnect that computer, and replace its keys and passwords from another one. "
+                 "If this is your own project and all of it is intended, mark these findings as an accepted risk.", fs)
 
 
 def _problems(fs: list[FindingRow]) -> list[dict]:

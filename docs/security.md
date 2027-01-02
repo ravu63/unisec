@@ -64,7 +64,8 @@ elsewhere if you need proof against that.
 
 - Secrets found in code are stored in redacted form. Contents of exposed files are not stored.
 - Git runs programs named in a repository's settings. The history check never loads those settings.
-- Repositories are cloned to a temporary directory and removed after the scan.
+- Repositories are cloned to a temporary directory and removed after the scan. Nothing in them is ever run, also not by the trust
+  check, and programs of the same name in the current folder are never mistaken for the scanners. Scanning a malicious repository is meant to be harmless, but a virus scanner on your computer may react to its files.
 - Messages about new problems go to the chat and mail server you set. They contain the names of assets, the severity and the
   title of problems, and CVE numbers, but no places, evidence or descriptions. Titles can contain names from your systems.
 - Keys come from the environment. They are never stored in the database and never passed to external scanners.

@@ -15,16 +15,16 @@ from .schema import SEVERITIES, CheckPartial, CheckSkipped, Component, Finding
 log = logging.getLogger("unisec")
 
 
-def run_checks(kind: str, target: str, ports: str | None = None, parts: list[Component] | None = None) -> tuple[list[Finding], dict[str, str]]:
+def run_checks(kind: str, target: str, ports: str | None = None, parts: list[Component] | None = None, unseen: dict | None = None) -> tuple[list[Finding], dict[str, str]]:
     """Run every check of a domain. A scan in which no check worked is a failure, not a clean result."""
-    found, outcome = collect(kind, target, ports, parts=parts)
+    found, outcome = collect(kind, target, ports, parts=parts, unseen=unseen)
     if "ok" not in outcome.values():
         raise RuntimeError("No check could run: " + "; ".join(f"{k}: {v}" for k, v in outcome.items()))
     return found, outcome
 
 
 def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, ...] = (),
-            parts: list[Component] | None = None) -> tuple[list[Finding], dict[str, str]]:
+            parts: list[Component] | None = None, unseen: dict | None = None) -> tuple[list[Finding], dict[str, str]]:
     """One failing check never hides the results of the others. parts: receives the packages that were seen."""
     found: dict[str, Finding] = {}
     outcome: dict[str, str] = {}
@@ -37,6 +37,8 @@ def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, .
                 outcome[name] = "ok"
             except CheckPartial as e:
                 results, outcome[name] = e.findings, f"partial: {e}"
+                if unseen is not None and e.unseen is not None:
+                    unseen[name] = e.unseen
             except CheckSkipped as e:
                 outcome[name] = f"skipped: {e}"
                 continue
@@ -50,6 +52,8 @@ def collect(kind: str, target: str, ports: str | None = None, skip: tuple[str, .
                         parts.append(f)
                     continue
                 f.source = name
+                for k in ("title", "description", "location", "evidence", "dedup_key"):  # a file name can hold bytes that are no text
+                    setattr(f, k, getattr(f, k).encode("utf-8", "replace").decode())
                 old = found.get(f.fingerprint)
                 if not old or SEVERITIES.index(f.severity) < SEVERITIES.index(old.severity):
                     found[f.fingerprint] = f
@@ -75,11 +79,12 @@ def execute(scan_id: int) -> None:
         db.commit()
         try:
             parts: list[Component] = []
-            findings, scan.checks = run_checks(asset.kind, asset.target, asset.ports, parts)
+            unseen: dict[str, set[str]] = {}
+            findings, scan.checks = run_checks(asset.kind, asset.target, asset.ports, parts, unseen)
             if not scan.checks.get("components", "error").startswith("error"):  # keep the last good list
                 asset.components = [p.model_dump() for p in parts] or None
                 asset.components_at = utcnow() if parts else None
-            new = _store(db, scan, asset, findings)
+            new = _store(db, scan, asset, findings, unseen)
             state, attacked = _refresh_threats(db)
             scan.checks = scan.checks | {"attack-data": state}
             scan.status = "completed"
@@ -125,7 +130,7 @@ def _tell(db, scan: Scan, new: list[FindingRow], attacked: set[str]) -> None:
         db.commit()
 
 
-def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> list[FindingRow]:
+def _store(db, scan: Scan, asset: Asset, findings: list[Finding], unseen: dict[str, set[str]]) -> list[FindingRow]:
     """Returns the findings that are new or came back."""
     known = {r.fingerprint: r for r in db.scalars(select(FindingRow).where(FindingRow.asset_id == asset.id))}
     seen, new = set(), []
@@ -149,7 +154,8 @@ def _store(db, scan: Scan, asset: Asset, findings: list[Finding]) -> list[Findin
         seen.add(f.fingerprint)
     for fp, row in known.items():
         # Gone counts as fixed only if the check that found it ran properly this time.
-        if fp not in seen and row.status in ("open", "acknowledged") and scan.checks.get(row.source) == "ok":
+        if fp not in seen and row.status in ("open", "acknowledged") and (
+                scan.checks.get(row.source) == "ok" or row.source in unseen and row.location.rpartition(":")[0] not in unseen[row.source]):
             row.status = "fixed"
     scan.finding_count = len(findings)
     return new

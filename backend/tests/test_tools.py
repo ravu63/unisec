@@ -1,4 +1,6 @@
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -31,3 +33,12 @@ def test_tools_do_not_inherit_secrets(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     out = tools.run("t", "-c", "import os; print([k for k in os.environ if k.startswith(('AWS_', 'OPENAI_', 'DATABASE'))])")
     assert out.strip() == "[]"
+
+
+def test_time_limit_holds_when_helpers_keep_running():
+    """As git does on Windows: the program is stopped, and its helper still holds the output."""
+    helper = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(15)']); time.sleep(15)"
+    began = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        tools.limited([sys.executable, "-c", helper], 2)
+    assert time.monotonic() - began < 10

@@ -17,8 +17,20 @@ from .schema import CheckSkipped
 SECRET_ENV = ("DATABASE_URL", "CELERY_", "OPENAI_", "AWS_", "NVD_", "POSTGRES_", "UNISEC_WEBHOOK", "UNISEC_SMTP", "UNISEC_MAIL")
 
 
+os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"  # Windows: never start a program that lies in the current folder, which may be a stranger's
+
+
 def available(name: str) -> str | None:
     return shutil.which(name)
+
+
+def limited(command: list[str], timeout: int, **kw) -> subprocess.CompletedProcess:
+    """Output goes to files: on Windows, helpers of a program stopped at its time limit keep a pipe open, and Python waits for them without an end."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.run(command, stdout=out, stderr=err, stdin=subprocess.DEVNULL, check=False, timeout=timeout, **kw)
+        for f in (out, err):
+            f.seek(0)
+        return subprocess.CompletedProcess(command, p.returncode, *(f.read().decode("utf-8", "replace").replace("\r\n", "\n") for f in (out, err)))
 
 
 def run(name: str, *args: str, ok: tuple[int, ...] = (0, 1), nothing: int | None = None, timeout: int = 900) -> str:
@@ -28,8 +40,7 @@ def run(name: str, *args: str, ok: tuple[int, ...] = (0, 1), nothing: int | None
         raise CheckSkipped(f"{name} is not installed")
     env = {k: v for k, v in os.environ.items() if not k.startswith(SECRET_ENV)} | {"PYTHONUTF8": "1"}
     with tempfile.TemporaryDirectory() as cwd:  # not the scanned directory: tools load config files from there
-        p = subprocess.run([exe, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           check=False, timeout=timeout, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
+        p = limited([exe, *args], timeout, cwd=cwd, env=env)
     if p.returncode == nothing and nothing is not None:
         raise CheckSkipped(f"{name} found nothing it can scan")
     # a crash can share exit code 1 with "findings"; silence must never count as a clean result
@@ -60,10 +71,9 @@ def checkout(target: str, history: bool = False) -> Iterator[Path]:
         for depth in ([[]] if history else []) + [["--depth", "1"]]:
             dest, problem = Path(d) / f"repo{len(depth)}", "took too long"
             with contextlib.suppress(subprocess.TimeoutExpired):
-                p = subprocess.run(
-                    ["git", "-c", "http.followRedirects=false", "-c", "core.symlinks=false", "-c", "credential.helper=",
-                     "clone", "--quiet", *depth, "--no-recurse-submodules", "--", target, str(dest)],
-                    check=False, capture_output=True, text=True, timeout=300, env=env, stdin=subprocess.DEVNULL)
+                p = limited(
+                    ["git", "-c", "http.followRedirects=false", "-c", "core.symlinks=false", "-c", "core.longpaths=true", "-c", "core.autocrlf=false", "-c", "credential.helper=",
+                     "clone", "--quiet", *depth, "--no-recurse-submodules", "--", target, str(dest)], 300, env=env)
                 if not p.returncode:
                     break
                 problem = p.stderr.strip()[-300:]
@@ -161,14 +171,14 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "bu
 MAX_FILE = 1_000_000
 
 
-def files(root: Path) -> Iterator[tuple[str, str]]:
+def files(root: Path, most: int = MAX_FILE) -> Iterator[tuple[str, str]]:
     """(relative posix path, text) of every readable text file. Symlinks are skipped: they can leave the root."""
     for base, dirs, names in os.walk(root):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(base, d)))
         for n in sorted(names):
             p = Path(base, n)
             try:
-                if p.is_symlink() or not p.is_file() or p.stat().st_size > MAX_FILE:
+                if p.is_symlink() or not p.is_file() or p.stat().st_size > most:
                     continue
                 raw = p.read_bytes()
             except OSError:
