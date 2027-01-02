@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from itertools import batched, islice
+from itertools import batched, chain, islice
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -22,7 +22,7 @@ MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".icns", ".webp", ".avif", ".b
 AI_TEXT = re.compile(r"(?i)(?:^|/)(?:CLAUDE(?:\.local)?|AGENTS(?:\.override)?|GEMINI|SKILL|copilot-instructions)\.md$|(?:^|/)\.(?:cursorrules|windsurfrules)$|\.mdc$"
                      r"|(?:^|/)\.claude/(?:commands|agents)/.*\.md$")
 # Settings and build files that tools read. They matter even if somebody hides them behind a link or a stray byte.
-MATTERS = re.compile(r"(?i)^\.(?:vscode|claude|cursor|gemini|codex|github|devcontainer|husky|githooks)(?:/|$)|(?:^|/)(?:package\.json|composer\.json|\.mcp\.json|hooks\.json|\.envrc|\.env|setup\.py"
+MATTERS = re.compile(r"(?i)^\.(?:vscode|claude|cursor|gemini|codex|github|devcontainer|husky|githooks)(?:/|$)|(?:^|/)(?:package\.json|composer\.json|\.mcp\.json|(?:hooks|plugin|gemini-extension|\.lsp|monitors/monitors|\.[\w-]+/(?:plugin/)?marketplace)\.json|\.envrc|\.env|setup\.py"
                      r"|hatch_build\.py|build\.rs|Gemfile|extconf\.rb|sitecustomize\.py|usercustomize\.py|[^/]+\.(?:csproj|vbproj|fsproj|vcxproj|props|targets|pth|code-workspace))$|(?:^|/)\.(?:husky|githooks)/")
 
 LIFECYCLE = ("preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare", "predependencies", "dependencies", "postdependencies", "pnpm:devPreinstall")
@@ -278,6 +278,91 @@ def _servers(*groups) -> Iterator[str]:
     for group in groups:
         for server in as_map(group).values():
             yield from _call(as_map(server))
+            if isinstance(helper := as_map(server).get("headersHelper"), str):
+                yield shorten(helper)
+
+
+MANIFESTS = ("plugin.json", "marketplace.json", "gemini-extension.json")
+# Checked against the documentation of Claude Code on 2027-01-02. Plugins of other assistants use the same names.
+PARTS = {"hooks": "AI assistant hook", "mcpServers": "AI assistant, tool server", "lspServers": "AI assistant, language server", "monitors": "AI assistant, all the time in the background",
+         "commands": "AI assistant, when the command or skill is used"}
+
+# Many other tools have a plugin.json, and templates of it are no JSON
+OURS = re.compile(r'"(?:hooks|mcpServers|lspServers|monitors|experimental|headersHelper)"|\\u00')
+
+
+def _declared(manifest: dict) -> Iterator[tuple[str, object, list[str]]]:
+    """(kind, value, folders of the plugin) of what plugins start. A value is a path, the settings themselves, or one of several in a list."""
+    plugins, root = manifest.get("plugins"), as_map(manifest.get("metadata")).get("pluginRoot")
+    root = os.path.normpath(root) if isinstance(root, str) else None
+    for d in [manifest, *(as_map(p) for p in (plugins if isinstance(plugins, list) else []))]:
+        source = os.path.normpath(d["source"]) if isinstance(d.get("source"), str) else "."  # of a plugin in a marketplace
+        for part in (d, as_map(d.get("experimental"))):
+            for kind in PARTS:
+                x = part.get(kind)
+                if kind == "commands" and isinstance(x, dict):  # name -> {"source": path} or {"content": text}
+                    x = [as_map(v).get("source") or v for v in x.values()]
+                yield from ((kind, v, [source, f"{root}/{source}"] if isinstance(root, str) else [source]) for v in (x if isinstance(x, list) else [x]))
+
+
+def _part(kind: str, x, path: str) -> Iterator[tuple[str, str]]:
+    """(when it starts, command) in the settings of one kind."""
+    if kind in ("mcpServers", "lspServers"):
+        d = as_map(x)
+        wraps = ("mcpServers", "servers", "lspServers")  # around the servers, or the name of one
+        named = {k: v for k, v in d.items() if k not in wraps or any(isinstance(as_map(v).get(c), (str, list)) for c in ("command", "headersHelper"))}
+        yield from ((PARTS[kind], c) for c in _servers(named, *(d[k] for k in wraps if k in d)))
+        return
+    if kind == "commands":  # the text of a Markdown file, or {"content": text}
+        text = x if isinstance(x, str) else as_map(x).get("content")
+        if isinstance(text, str):
+            yield from ((PARTS["hooks"], c) for c in _front_commands(text))
+            yield from ((PARTS[kind], shorten(c)) for c in re.findall(r"(?m)(?:^|[ \t])!`([^`\n]+)`", text))
+        return
+    yield from ((PARTS[kind], c) for c in _hooks(x))
+    modules = as_map(x).get("modules")
+    for m in modules if isinstance(modules, list) else []:
+        if isinstance(m, str):  # a program that runs inside the assistant. Its path begins at the folder of this file
+            there = "./" + os.path.normpath(PurePosixPath(path).parent / m).replace("\\", "/")
+            yield "AI assistant, as a part of it", f'"{there}"' if " " in there else there
+
+
+def _plugin_files(repo: Repo) -> dict[str, list[str]]:
+    """file -> kinds: settings that a plugin keeps under names of its own."""
+    named: dict[str, list[str]] = {}
+    seen: set[tuple] = set()
+    exist = {n.rpartition("/")[2] for n in repo.names}
+    pages: dict[str, list[str]] = {}  # folder -> its Markdown files
+    for n, p in repo.names.items():
+        if n.endswith(".md"):
+            pages.setdefault(n.rpartition("/")[0], []).append(p)
+    for path, text in repo.texts.items():
+        if PurePosixPath(path).name.lower() not in MANIFESTS:
+            continue
+        try:
+            d = as_map(parse_json(text))
+        except (ValueError, RecursionError):  # find() names this file
+            continue
+        # the manifest lies in the plugin's folder, or in .claude-plugin/ or .github/plugin/ below it
+        bases = [str(x) for x in list(PurePosixPath(path).parents)[:3]]
+        for kind, x, folders in _declared(d):
+            if not isinstance(x, str) or kind != "commands" and x.rpartition("/")[2].lower() not in exist:
+                continue
+            x = os.path.normpath(re.sub(r"^\$\{?[A-Z_]+\}?/", "", x))  # ${CLAUDE_PLUGIN_ROOT}/
+            if (bases[0], kind, x, *folders) in seen:
+                continue
+            if max(map(len, (x, *folders))) > 700 or len(seen) >= 20_000:  # in the whole repository: a hostile one must not keep the check busy
+                if path not in repo.cut:
+                    repo.cut.append(path)
+                continue
+            seen.add((bases[0], kind, x, *folders))
+            for base in (f"{b}/{f}" for b in bases for f in folders):
+                there = os.path.normpath(f"{base}/{x}").replace("\\", "/").lower()
+                for p in filter(None, [repo.names.get(there), *(pages.pop(there, []) if kind == "commands" else [])]):  # each folder once
+                    if kind not in named.setdefault(p := _real(repo, p), []):
+                        named[p].append(kind)
+    repo.blocked += [p for p in named if p not in repo.texts and p not in repo.blocked]
+    return named
 
 
 def _tasks(x) -> Iterator[str]:
@@ -353,24 +438,31 @@ def _commands(path: str, text: str) -> Iterator[tuple[str, str]]:
         yield from ((hook, c) for c in _hooks(d.get("hooks")))
         yield from (("AI assistant, shown all the time", c) for k in ("statusLine", "fileSuggestion") for c in _call(as_map(d.get(k))))
         yield from (("AI assistant, at login", c) for k in HELPERS for c in _words(d.get(k)))
-    elif low == ".gemini/settings.json" or name == "gemini-extension.json" or low.endswith(".claude-plugin/plugin.json"):
-        d = as_map(parse_json(text))
-        yield from ((hook, c) for c in _hooks(d.get("hooks")))
-        yield from ((server, c) for c in _servers(d.get("mcpServers")))
+    elif low == ".gemini/settings.json" or name == "gemini-extension.json" or name in MANIFESTS and (re.search(r"(?:^|/)\.[\w-]+/(?:plugin/)?[^/]+$", low) or OURS.search(text)):
+        for kind, x, _ in _declared(as_map(parse_json(text))):
+            if not isinstance(x, str):  # find() looks up the files
+                yield from _part(kind, x, path)
+        plugins = as_map(parse_json(text)).get("plugins")
+        for p in plugins if isinstance(plugins, list) else []:
+            source = as_map(as_map(p).get("source"))
+            x = source.get("command") if source.get("source") == "command" else as_map(p).get("headersHelper") if source.get("source") == "archive" else None
+            yield from (("AI assistant, installing or updating the plugin", c) for c in _words(x))
     elif name.endswith(".code-workspace"):
         yield from (("opening the workspace in VS Code", c) for c in _tasks(as_map(parse_json(text)).get("tasks")))
     elif low in (".codex/hooks.json", ".cursor/hooks.json") or re.fullmatch(r"\.github/hooks/[^/]+\.json", low) or low.endswith("hooks/hooks.json"):
-        yield from ((hook, c) for c in _hooks(parse_json(text)))
+        yield from _part("hooks", parse_json(text), path)
+    elif name == ".lsp.json":
+        yield from _part("lspServers", parse_json(text), path)
+    elif low.endswith("monitors/monitors.json") and isinstance(d := parse_json(text), list):
+        yield from _part("monitors", d, path)
     elif low == ".codex/config.toml":
         d = code.parse_toml(text)
         yield from ((hook, c) for c in _hooks(d.get("hooks")))
         yield from ((server, c) for c in _servers(d.get("mcp_servers")))
     elif name == ".mcp.json" or low in (".cursor/mcp.json", ".vscode/mcp.json"):
-        d = as_map(parse_json(text))
-        yield from ((server, c) for c in _servers(d.get("mcpServers"), d.get("servers"), {} if "mcpServers" in d or "servers" in d else d))
+        yield from _part("mcpServers", parse_json(text), path)
     elif name == "skill.md" or re.search(r"(?:^|/)(?:\.claude/(?:commands|agents)/.+|(?:commands|agents)/[^/]+)\.md$", low):
-        yield from ((hook, c) for c in _front_commands(text))
-        yield from (("AI assistant, when the command or skill is used", shorten(c)) for c in re.findall(r"(?m)(?:^|[ \t])!`([^`\n]+)`", text))
+        yield from _part("commands", text, path)
     elif low.endswith(".vscode/tasks.json"):
         yield from (("opening the folder in VS Code", c) for c in _tasks(parse_json(text)))
     elif name == "package.json":
@@ -385,13 +477,14 @@ def _commands(path: str, text: str) -> Iterator[tuple[str, str]]:
 
 def find(repo: Repo) -> None:
     """Fills repo.starts. A file that cannot be understood is named, and its lines are looked at as they are."""
-    packages = {}
+    packages, named = {}, _plugin_files(repo)
     for path, text in repo.texts.items():
-        if not text.strip() or not (MATTERS.search(path) or AI_TEXT.search(path) or path.lower().endswith((".json", ".md"))):
+        if not text.strip() or not (path in named or MATTERS.search(path) or AI_TEXT.search(path) or path.lower().endswith((".json", ".md"))):
             continue
         found = []
         try:
-            found.extend(islice(_commands(path, text), MAX_STARTS + 1))  # keeps what came before an error
+            parts = (x for kind in named.get(path, []) for x in _part(kind, text if kind == "commands" else parse_json(text), path))
+            found.extend(islice(chain(_commands(path, text), parts), MAX_STARTS + 1))  # keeps what came before an error
             if PurePosixPath(path).name.lower() == "package.json":
                 packages[str(PurePosixPath(path).parent)] = as_map(as_map(parse_json(text)).get("scripts"))
         except (ValueError, RecursionError, TypeError, AttributeError):  # also the errors of json and tomllib
@@ -402,7 +495,7 @@ def find(repo: Repo) -> None:
         if any(CUT in c for _, c in found):
             repo.cut.append(path)
         lines = text.splitlines() if found else []
-        for when, command in found[:MAX_STARTS]:
+        for when, command in dict.fromkeys(found[:MAX_STARTS]):
             if command.strip():
                 repo.starts.append(Start(when, command.strip(), path, _line(lines, command.strip()) if len(found) < 200 else 1))
     done: dict[tuple, set[str]] = {}

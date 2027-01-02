@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import shutil
 import subprocess
@@ -108,6 +110,66 @@ def test_credentials_are_found_and_hidden(line):
 ])
 def test_names_and_examples_are_not_credentials(line):
     assert code.secrets_in(line) == []
+
+
+def made_up_key(seed: int, size: int = 320) -> str:
+    """Looks like the data of a private key, and is none."""
+    return base64.b64encode(b"".join(hashlib.sha256(bytes([seed, n])).digest() for n in range(size // 32))).decode()
+
+
+BEGIN, END = (f"-----{word} PRIVATE " + "KEY-----" for word in ("BEGIN", "END"))
+WRAPPED = [made_up_key(1)[n:n + 64] for n in range(0, 428, 64)]
+
+
+@pytest.mark.parametrize("text", [
+    "\n".join([BEGIN, *WRAPPED, END]), "key: |\n  " + "\n  ".join([BEGIN, *WRAPPED, END]), f'KEY="{BEGIN}\\n{made_up_key(1)}\\n{END}"', json.dumps({"private_key": "\n".join([BEGIN, *WRAPPED, END])}),
+    f'KEY="{BEGIN} {" ".join(WRAPPED)} {END}"', "k = (\n" + "\n".join(f'    "{x}\\n"' for x in [BEGIN, *WRAPPED, END]) + "\n)", "const k = " + " +\n".join(f"'{x}'" for x in [BEGIN, *WRAPPED, END]),
+    "\n".join([BEGIN.replace("PRIVATE", "RSA PRIVATE"), "Proc-Type: 4,ENCRYPTED", "DEK-Info: AES-128-CBC,00", "", *WRAPPED, END]), f"{BEGIN}\n{made_up_key(2, 64)}\n",
+    'val k = """' + "\n  |".join([BEGIN, *WRAPPED, END]) + '""".stripMargin', "\n".join(f"#{x}" for x in [BEGIN, *WRAPPED, END]), '<k v="' + "&#10;".join([BEGIN, *WRAPPED, END]) + '"/>', "\r\n".join([BEGIN, *WRAPPED, END]),
+    f's.startsWith("{BEGIN}")||(s="{BEGIN}\\n{made_up_key(1)}\\n{END}")', f'KEY="{BEGIN}\\n{made_up_key(1, 2400)}\\n{END}"',
+])
+def test_private_key_is_found_and_hidden(tmp_path, text):
+    (tmp_path / "a.txt").write_text(text)
+    [f] = code.secrets(tmp_path)
+    assert f.title == "Private key in source code"
+    assert made_up_key(1)[:20] not in f.evidence
+    assert made_up_key(2, 64)[:20] not in f.evidence
+
+
+@pytest.mark.parametrize("text", [
+    f'APPLE_KEY="{BEGIN}\nyour_private_key_content_here\n{END}"\n', f'"KEY": "{BEGIN}\\n...\\n{END}"', f"{BEGIN}\nPaste the contents of your private key file here, with its first and last line\n{END}",
+    f"{BEGIN}\n{'X' * 64}\n{END}", f"if (!key.includes('{BEGIN}')) throw new Error('no key')\n", f'pem = "{BEGIN}\\n" + data + "\\n{END}"', f"{BEGIN}\n${{PRIVATE_KEY}}\n{END}", f"{BEGIN}\nMIIEvQIBADANBg...\n{END}", BEGIN,
+    f'if (!pem.startsWith("{BEGIN}")) {{\n  throw new IllegalArgumentException("not a key");\n}}\nPrivateKey key = loadPrivateKeyFromString(pem);\n',
+])
+def test_placeholder_is_no_private_key(tmp_path, text):
+    (tmp_path / "a.txt").write_text(text)
+    assert list(code.secrets(tmp_path)) == []
+
+
+def test_other_secret_next_to_a_placeholder_key(tmp_path):
+    for text in (f"k = '{AWS_KEY}'  # not {BEGIN} here\n", f"if k.startswith('{BEGIN}'): aws = '{AWS_KEY}'\n"):
+        (tmp_path / "a.txt").write_text(text)
+        assert [f.title for f in code.secrets(tmp_path)] == ["AWS access key in source code"]
+
+
+def test_private_keys_in_history(old_repo):
+    """An example in today's files must not stand for a real key that was removed."""
+    commit(old_repo, "README.md", f"{BEGIN}\n...\n{END}\n")
+    commit(old_repo, "server.key", f"{BEGIN}\n{made_up_key(3)}\n{END}")
+    commit(old_repo, "example.key", f"{BEGIN}\nyour key\n{END}")
+    git(old_repo, "rm", "-q", "server.key", "example.key")
+    git(old_repo, "commit", "-q", "-m", "x")
+    [f] = [f for f in code.history(old_repo) if "key" in f.location.lower()]
+    assert f.location.startswith("server.key")
+
+
+def test_key_that_was_written_over_an_example(old_repo):
+    """Then the commit with the key does not touch the first line."""
+    for text in ("your key here", "\n".join(WRAPPED)):
+        commit(old_repo, "server.key", f"{BEGIN}\n{text}\n{END}")
+    git(old_repo, "rm", "-q", "server.key")
+    git(old_repo, "commit", "-q", "-m", "x")
+    assert "server.key" in {f.location.split(" (")[0] for f in code.history(old_repo)}
 
 
 def test_flask_debug_and_weak_codes(tmp_path):

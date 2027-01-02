@@ -84,7 +84,7 @@ download is scanned without its history.
 | `trust`, `trust-overview` | Signs that the repository itself is malicious (see [below](#can-this-repository-be-trusted)) |
 | `ai-tokens` | Estimated tokens that AI coding tools load from it, and settings that waste them |
 | `code-patterns` | Injection, unsafe deserialisation, disabled TLS checks, weak hashes and more, in Python, JavaScript/TypeScript, Java and Go |
-| `secrets` | Keys, tokens, private keys, passwords in assignments and URLs |
+| `secrets` | Keys, tokens, passwords in assignments and URLs, and private keys: only with their data next to the first line, not "your key here" |
 | `history` | Secrets that were removed from the files but are still in a Git commit of any branch, and committed databases |
 | `dependencies` | Known vulnerabilities in exact versions |
 | `components` | All packages and their licences, and licences that need a decision (see [below](#packages-and-licences)) |
@@ -114,7 +114,7 @@ unisec trust https://github.com/somebody/project --authorization "Public reposit
 
 | Sign | Examples |
 |---|---|
-| Something starts by itself and downloads code, hides it, sends keys away or opens a remote shell | npm install scripts, VS Code tasks and workspaces, hooks, plugins and tool servers of AI assistants, development containers, direnv, Composer |
+| Something starts by itself and downloads code, hides it, sends keys away or opens a remote shell | npm install scripts, VS Code tasks and workspaces, hooks, tool servers and background programs of AI assistants and their plugins, development containers, direnv, Composer |
 | Something starts by itself that nobody can read | One enormous line, a binary file, a "font" that is run as a program |
 | Hidden code | Decoded or downloaded and run, pushed off the screen by hundreds of blanks, invisible characters, scrambled configuration files |
 | Theft | One file that reads keys, browser passwords or wallets and sends data to a fixed receiver |
@@ -141,7 +141,7 @@ or limits.
 - Links inside the repository are followed, links out of it are not.
 - Whoever knows the rules can avoid them. Malicious code without any of these signs is not found.
 - Known gaps: a password for an archive written in a table, scripts started through a helper with its own options (`npx -p name file`),
-  hooks that a plugin keeps in a file with another name, and a key that is read on one line of a shell script and sent on the next.
+  and a key that is read on one line of a shell script and sent on the next.
 - If a repository has more than 400 MB of text, settings and programs are read first, and the rest is named as not read.
 - Common habits of honest projects are not reported: `curl | sh` in a README, the mere existence of install scripts or hooks, minified
   bundles. AI calls in endless loops are not reported either, because most honest chat programs look the same.

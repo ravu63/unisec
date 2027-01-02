@@ -68,7 +68,8 @@ def _result(everything, new, problems, exclude) -> Result:
 def compare(was: list[Finding], now: list[Finding], before: Path, root: Path) -> list[Finding]:
     """The findings that this change brings. Code that only moved is not new; another value of a secret is."""
     old, new = {_key(f) for f in was}, []
-    old_secrets = {v for _, text in tools.files(before) for line in text.splitlines() for _, v in code.secrets_in(line[:2000])}
+    old_secrets = {v for _, text in tools.files(before) for lines in [text.splitlines()] for i, line in enumerate(lines)
+                   for _, v in (code.secrets_at(lines, i) if code.readable(line) else code.secrets_in(line[:2000]))}
     current = {_key(f) for f in now}
     gone: dict[tuple, list[int]] = {}
     for f in was:
@@ -104,7 +105,7 @@ def _secrets_at(root: Path, f: Finding) -> set[str]:
         lines = (root / path).read_text("utf-8", "replace").splitlines()
     except OSError:
         return set()
-    return {v for _, v in code.secrets_in(lines[n - 1])} if n <= len(lines) else set()
+    return {v for _, v in code.secrets_at(lines, n - 1)} if n <= len(lines) else set()
 
 
 # --- what GitHub shows ----------------------------------------------------------------------------------------

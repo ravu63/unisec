@@ -2,7 +2,7 @@ import json
 
 import pytest
 from conftest import AWS_KEY
-from test_code import commit, git
+from test_code import BEGIN, END, commit, git, made_up_key
 from typer.testing import CliRunner
 
 from unisec import cli, review
@@ -54,6 +54,28 @@ def test_a_copy_of_an_old_problem_is_new(work):
 def test_another_password_in_the_same_line_is_new(work):
     commit(work, "old.py", OLD.replace("first", "other"))
     assert ("secret", "old.py:6") in new(work)
+
+
+def test_real_key_is_new_although_the_example_has_the_same_first_line(work):
+    example = f"{BEGIN}\nyour_private_key_content_here\n{END}"
+    git(work, "switch", "-q", "main")
+    commit(work, ".env.example", example)
+    git(work, "switch", "-q", "change")
+    git(work, "merge", "-q", "main")
+    assert new(work) == []
+    commit(work, "server.key", "\n".join([BEGIN, made_up_key(1), END]))
+    assert new(work) == [("secret", "server.key:1")]
+
+
+def test_reformatted_key_is_not_new(work):
+    key = made_up_key(1, 256)
+    git(work, "switch", "-q", "main")
+    commit(work, "a.pem", "\n".join([BEGIN, *(key[n:n + 60] for n in range(0, len(key), 60)), END]))
+    git(work, "switch", "-q", "change")
+    git(work, "merge", "-q", "main")
+    git(work, "rm", "-q", "a.pem")
+    commit(work, ".env", f'KEY="{BEGIN}\\n{key}\\n{END}"\n')
+    assert new(work) == []
 
 
 def test_secret_that_came_and_went_within_the_change_is_new(work):

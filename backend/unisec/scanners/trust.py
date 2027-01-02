@@ -680,7 +680,8 @@ def _list(title: str, items: list[str], most: int, each: int = 100) -> str:
 
 def overview(repo: Repo) -> Finding:
     """What the person should know before the first start. No verdict: malware lists are checked elsewhere."""
-    begins = list(dict.fromkeys(f"{s.when}: {clean(s.command, 110)} ({clean(s.file, 80)})" for s in repo.starts if s.when != "Git hook"))
+    brief = lambda c: c if len(c) <= 120 else f"{c[:60]} ... {c[-55:]}"  # what differs is often at the end
+    begins = [f"{when}: {brief(clean(command, 5000))} ({clean(file, 80)})" for when, command, file in dict.fromkeys((s.when, s.command, s.file) for s in repo.starts if s.when != "Git hook")]
     build = [p for p in repo.names.values() if re.search(r"(?i)(?:^|/)(?:binding\.gyp|build\.rs|setup\.py|\.pnpmfile\.[cm]js)$|\.suo$|^\.opencode/plugins/", p) and not SAMPLE.search(p)]
     links = [f"{a} -> {b}" for a, b in repo.links.items() if MATTERS.search(a) or AI_TEXT.search(a)]
     return Finding(rule_id="trust.overview", title="Trust check: what starts by itself, and what was not read", severity="info", location="whole repository",

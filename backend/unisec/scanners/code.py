@@ -5,7 +5,9 @@ import json
 import math
 import re
 import tomllib
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Iterator, Sequence
+from itertools import islice, takewhile
 from pathlib import Path
 
 from defusedxml import ElementTree
@@ -75,7 +77,6 @@ COMMENT = re.compile(r"\s*(?:#|//|\*|/\*)")
 
 SECRETS = [(n, re.compile(rx)) for n, rx in (
     ("AWS access key", r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"),
-    ("Private key", r"(-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)"),
     ("GitHub token", r"\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})"),
     ("GitLab token", r"\b(glpat-[A-Za-z0-9_-]{20,})"),
     ("Slack token", r"\b(xox[abprs]-[A-Za-z0-9-]{10,})"),
@@ -94,6 +95,11 @@ NAME = re.compile(r"[A-Za-z]+(?:_[A-Za-z]+)+|[A-Za-z_]\w*(?:\.\w+)+")
 PLACEHOLDER = re.compile(r"(?i)\*\*\*|example|change.?me|placeholder|your[ _-]|xxx|dummy|<.*>|\$\{|\{\{|process\.env|os\.environ|getenv")
 
 
+# up to the next marker. Its parts are hidden one by one: text between them may be a command that a person must see
+KEY = re.compile(r"(?s)(-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)((?:(?!-----(?:BEGIN|END) ).){0,20000})")
+KEY_PART = re.compile(r"[A-Za-z0-9+/=]{16,}(?:(?:\\+[rn]|[\s\"'+,|#])+[A-Za-z0-9+/=]{1,15}(?=(?:\\+[rn]|[\s\"'+,|#])*$))?")
+
+
 def _entropy(s: str) -> float:
     return -sum(p * math.log2(p) for p in (s.count(c) / len(s) for c in set(s)))
 
@@ -101,6 +107,8 @@ def _entropy(s: str) -> float:
 def secrets_in(line: str) -> list[tuple[str, str]]:
     hits = [(name, m[1]) for name, rx in SECRETS for m in rx.finditer(line)
             if name != "Signing key" or not PLACEHOLDER.search(m[1])]
+    for m in KEY.finditer(line):
+        hits += [("Private key", x) for x in [m[1], *(KEY_PART.findall(m[2]) if _key_data(m[2]) else [])]]
     if not hits:
         for m in ASSIGNED.finditer(line):
             value = m[1] or m[2]
@@ -108,6 +116,29 @@ def secrets_in(line: str) -> list[tuple[str, str]]:
             if not PLACEHOLDER.search(value) and not NAME.fullmatch(value) and _entropy(value) >= (3.0 if m[1] else 3.5) and (m[1] or re.search(r"\d", value)):
                 hits.append(("Hard-coded credential", value))
     return hits
+
+
+def secrets_at(lines: Sequence[str], i: int) -> list[tuple[str, str]]:
+    """The secrets in one of these lines. A private key counts only with its data, here or in the next lines: documentation shows
+    dots or "your key here", and programs look for the first line."""
+    if "PRIVATE KEY-----" not in lines[i]:
+        return secrets_in(lines[i])
+    found = KEY.findall("\n".join(islice(lines, i, i + 80)))[:len(KEY.findall(lines[i]))]
+    keys = [("Private key", data) for _, body in found if (data := _key_data(body))]
+    return keys + [h for h in secrets_in(KEY.sub(r"\2", lines[i])) if not keys or h[0] != "Hard-coded credential"]
+
+
+def _key_data(body: str) -> str:
+    """Long lines of base64, which no name in a program looks like. The beginning is enough to tell keys apart (the first 90
+    characters can be the same in all), and does not depend on how the lines are wrapped."""
+    runs = re.findall(r"[A-Za-z0-9+/=]{24,}", re.sub(r"\\+[rn]", " ", body))
+    data = "".join(x for x in runs if re.search("[a-z]", x) and re.search("[A-Z]", x) and re.search("[0-9]", x))
+    return data[:128] if len(data) >= 40 and _entropy(data) >= 3.5 else ""
+
+
+def readable(line: str) -> bool:
+    """Not minified. A private key of 4096 bits in one line has 3200 characters."""
+    return len(line) <= (20_000 if "PRIVATE KEY-----" in line else 2000)
 
 
 def redact(line: str) -> str:
@@ -167,10 +198,11 @@ def secrets(root: Path) -> Iterator[Finding]:
     for path, text in tools.files(root):
         if Path(path).name in LOCKFILES:
             continue
-        for n, line in enumerate(text.splitlines(), 1):
-            if len(line) <= 2000:
-                for name, _ in secrets_in(line)[:1]:
-                    yield secret_finding(name, path, n, redact(line))
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if readable(line):
+                for name, _ in secrets_at(lines, i)[:1]:
+                    yield secret_finding(name, path, i + 1, redact(line))
 
 
 # --- Git history ----------------------------------------------------------------------------------------------
@@ -180,14 +212,17 @@ DATA_FILE = re.compile(r"(?i)\.(?:db|sqlite3?|mdb|kdbx|dump)$")
 
 def history(root: Path, tips: set[str] | None = None) -> Iterator[Finding]:
     """Secrets and databases in any commit of any branch, or up to the given commits. What the files contain today is left to the other checks."""
-    current = {(value, redact(line)) for path, text in tools.files(root) for line in text.splitlines() if len(line) <= 2000
-               for _, value in secrets_in(line)}
+    current = {(value, redact(line)) for _, text in tools.files(root) for lines in [text.splitlines()] for i, line in enumerate(lines)
+               if readable(line) for _, value in secrets_at(lines, i)}
     leaks: dict[tuple[str, str, str], dict] = {}
     data: dict[str, dict] = {}
     commit = path = ""
     header = False
     # newest commit first; shortcut: secrets that exist only in the resolution of a merge conflict are missed
-    for line in tools.git_log(root, tips):
+    log = iter(tools.git_log(root, tips))
+    ahead = deque(islice(log, 80))  # a private key goes on in the next lines
+    while ahead:
+        line = ahead[0]
         if line.startswith("commit "):
             commit, header = line[7:], False
         elif line.startswith("diff --git "):
@@ -199,13 +234,16 @@ def history(root: Path, tips: set[str] | None = None) -> Iterator[Finding]:
                     seen = data.setdefault(path, {"last": commit, "n": 0})
                     seen["first"], seen["n"] = commit, seen["n"] + 1
             header = not line.startswith("@@")
-        elif line.startswith("+") and len(line) <= 2000 and Path(path).name not in LOCKFILES \
+        elif (line.startswith("+") or line.startswith(" ") and "PRIVATE KEY-----" in line) and readable(line) and Path(path).name not in LOCKFILES \
                 and not tools.SKIP_DIRS & set(Path(path).parts):
-            for name, value in secrets_in(line[1:])[:1]:
+            added = [line[1:], *(x[1:] for x in takewhile(lambda x: x.startswith(("+", "-")), islice(ahead, 1, None)) if x[0] == "+")] if "PRIVATE KEY" in line else [line[1:]]
+            for name, value in secrets_at(added, 0)[:1]:
                 if (value, redact(line[1:])) not in current:
                     seen = leaks.setdefault((name, path, redact(line[1:])), {"last": commit, "values": set()})
                     seen["first"] = commit
                     seen["values"].add(value)
+        ahead.popleft()
+        ahead.extend(islice(log, 1))
     for (name, path, shown), seen in leaks.items():
         n = len(seen["values"])
         yield Finding(

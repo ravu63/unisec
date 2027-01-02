@@ -146,7 +146,7 @@ def git_log(root: Path, tips: set[str] | None = None, timeout: int = 900) -> Ite
         tips = tips or _tips(root / ".git")
         p = subprocess.Popen(  # files above 1 MB count as binary, like in files()
             ["git", "--git-dir", d, "-c", "core.quotePath=false", "-c", f"core.bigFileThreshold={MAX_FILE}", "log", "--stdin",
-             "-p", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--diff-filter=AM",
+             "-p", "-U1", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--diff-filter=AM",
              "--format=commit %h %as"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace", env=env)
         timer = threading.Timer(timeout, p.kill)
