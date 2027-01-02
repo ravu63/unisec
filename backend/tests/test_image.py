@@ -262,6 +262,15 @@ def test_token_that_expires_halfway(registry):
     assert len([p for p, _ in registry.asked if p.startswith("/token")]) == 2
 
 
+@pytest.mark.parametrize("status", [429, 503])
+def test_outage_is_no_missing_image(registry, status):
+    registry.push("1", BASE)
+    handle = Registry.do_GET
+    registry.RequestHandlerClass = type("Down", (Registry,), {"do_GET": lambda self: self.send_error(status) if self.path.startswith("/token") else handle(self)})
+    with pytest.raises(RuntimeError, match=f"HTTP {status}"):
+        image.read(registry.url.removeprefix("http://") + "/app:1")
+
+
 def test_cut_off_download(registry):
     files = {f"var__lib__dpkg__status.d__p{i}": hashlib.sha256(bytes([i])).hexdigest().encode() * 8 for i in range(100)}
     registry.push("1", BASE, layer(**files))

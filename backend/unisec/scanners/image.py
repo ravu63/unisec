@@ -165,6 +165,8 @@ def _token(challenge: str, repository: str) -> str:
         return ""
     query = urlencode({"service": parts.get("service", ""), "scope": f"repository:{repository}:pull"})
     with _get(f"{parts['realm']}?{query}", {}) as r:
+        if r.status == 429 or r.status >= 500:  # an outage says nothing about the image
+            raise RuntimeError(f"the registry hands out no access at the moment (HTTP {r.status}). Try again later")
         if r.status != 200:
             return ""
         d = json.loads(r.read(MAX_JSON))
