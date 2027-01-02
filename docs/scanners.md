@@ -111,7 +111,7 @@ unisec trust https://github.com/somebody/project --authorization "Public reposit
 ```
 
 The dashboard does the same under **Trust check**, for https addresses and packages. There the latest 50 results are kept until you delete them,
-with who asked and why. They are no assets: their findings do not count as open problems.
+with who asked and why. Those of watched packages are counted apart, and stay as long as an update waits for somebody. They are no assets: their findings do not count as open problems.
 
 **What it looks for**
 
@@ -156,6 +156,7 @@ old version had it too, or that this is not known, for example because the sourc
 | It needs a package that is less than 30 days older than the update, comes from outside the registry (also in `npm-shrinkwrap.json`), or does not exist | medium |
 | It needs another package that has been there for longer | low |
 | The program can do something for the first time: use the network, start programs, run text as code, read environment variables or places with keys | low; medium if one file newly does one of these and uses the network, except in folders for tests, examples and bundled code |
+| A file that matters, such as a program or `package.json`, is too large or cannot be opened, and was not so before | medium |
 | npm could prove the source of the old version, and cannot for the new one | low |
 | Another publisher, addresses, files | named, not rated |
 
@@ -164,6 +165,22 @@ receiver in a program that always used the network (the address is named if it i
 compiled files, and the code of the packages that it needs. Who published it and the proof of the source are only known for npm. If more than
 50 new packages are needed, or one of them cannot be looked up, the result is *unknown*. Their names are sent to the registry. Most updates of well-known packages stay quiet; those
 that really change what runs on installation get *points to check*, such as sharp 0.33 and esbuild 0.25.
+
+**Watched packages.** `unisec watch npm:name@1.0.0`, or **Watched packages** on the page Trust check (`watch.py`). Once a day the worker asks
+the registry for the latest version and [OSV](https://osv.dev) whether it, or the version in use, is recorded as malware. A newer version is
+compared as above. Then one of these happens:
+
+- Nothing rated medium or worse is new: later versions are compared with this one, without a message.
+- Something is new, or may be: one message, and the package waits for somebody to accept the update. Until then, every later version is compared
+  with the last one that was fine.
+- The version in use is not in the registry: one message, because bad versions are often withdrawn. Or it is written wrongly.
+- The version in use, or the latest, is recorded as malware: one message for each, and the package waits for somebody to accept the update.
+- The check fails or does not finish: the page shows why, and the next day it is tried again. A message follows if it fails twice in a row, also
+  if the worker died or the queue is down; then the API process writes it.
+
+At most 200 packages. Only the version that the registry calls the latest is looked at, once a day: updates of older lines, test versions, and
+versions that came and went in between are not seen. A file that could be read in neither version is not compared. Without a version, the first one that is seen counts as fine and is only compared with the
+recorded malware; check it once with `unisec trust`. The packages that a watched package needs are not watched.
 
 **The result** is one of three: *strong warning signs*, *points to check*, or *no known warning signs in what could be read*. It is
 never "safe". A sign says what a file does, not that its author means harm. The overview lists what starts by itself, and the files

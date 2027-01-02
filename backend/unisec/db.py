@@ -8,7 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 from . import config
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-HEAD = "0007"  # the newest file in migrations/versions
+HEAD = "0008"  # the newest file in migrations/versions
 
 
 def utcnow() -> datetime:
@@ -139,6 +139,26 @@ class TrustCheck(Base):
     error: Mapped[str | None] = mapped_column(Text)
     result: Mapped[str | None] = mapped_column(String(200))
     details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)  # checks, overviews and findings
+
+
+class Watched(Base):
+    """A package whose updates are looked at every day, see watch.py"""
+    __tablename__ = "watched"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    package: Mapped[str] = mapped_column(String(300), unique=True)  # npm:name
+    version: Mapped[str | None] = mapped_column(String(300))  # the last one that was fine, or accepted. Unset: not looked at yet
+    seen: Mapped[str | None] = mapped_column(String(300))  # the latest one that was compared with it
+    result: Mapped[str | None] = mapped_column(String(500))  # why the latest one waits for somebody to look at it
+    malware: Mapped[str | None] = mapped_column(String(300))  # which of the two is recorded as malware
+    check_id: Mapped[int | None]  # of the trust check; it may be gone
+    error: Mapped[str | None] = mapped_column(Text)
+    failures: Mapped[int] = mapped_column(default=0)  # in a row
+    told: Mapped[str | None] = mapped_column(Text)  # what the last message said
+    requested_by: Mapped[str] = mapped_column(String(200))
+    authorization_note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    checked_at: Mapped[datetime | None]
+    next_check_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
 class Audit(Base):

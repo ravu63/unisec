@@ -18,7 +18,7 @@ from ..schema import SEVERITIES, CheckPartial, Finding
 from . import package, starts, trust
 from .package import JS, ON_INSTALL, PROGRAM, Package, _ask, _difference, _sign
 from .starts import Repo, as_map
-from .trust import NEW, UNFINISHED, clean
+from .trust import NEW, UNFINISHED, UNSURE, clean
 
 MAX_LOOKUPS = 50  # new packages that it needs
 YOUNG = 30  # days
@@ -102,7 +102,7 @@ def mark(old: Side, before: list[Finding], new: Side, now: list[Finding], known:
     fresh = {id(f) for f in rest if not had(f)}
     for f in signs:
         f.description = (f"{f.description} Version {old.p.version} had this too." if id(f) not in fresh else f"{NEW}{new.p.version}. {f.description}" if known
-                         else f"{f.description} It is not known whether version {old.p.version} had this too.")
+                         else f"{f.description} {UNSURE} {old.p.version} had this too.")
     return now
 
 
@@ -353,6 +353,10 @@ def compare(old: Side, new: Side) -> list[Finding]:
     files = old.files(), new.files()
     needs, added, unasked = _new_needs(old, new, before, now)
     out = _new_starts(old, new, before, now, files) + _new_abilities(before, now, new) + needs
+    hidden = {old.short(x) for x in before.blocked}
+    for path in now.blocked:
+        if new.short(path) not in hidden:  # blanks are enough to make a file too large, and then no rule sees what is in it
+            out.append(_sign("update-unread", "medium", "The update has a file that matters and that cannot be read", path, f"{NEW}{new.p.version}. It is too large or could not be opened, which was not so in the old version.", ""))
     if old.p.proof and not new.p.proof:
         out.append(_sign("update-proof", "low", "The update has no proof of its source any more", "package.json",
                          f"{NEW}{new.p.version}. npm could prove from which source the old version was built. Stolen accounts often publish without it, but so do some honest authors.", ""))

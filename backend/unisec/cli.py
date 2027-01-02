@@ -9,8 +9,8 @@ from typing import Annotated
 import typer
 from sqlalchemy import select
 
-from . import advice, ai, auth, engine, jobs, notify, reports, review, service, targets
-from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
+from . import advice, ai, auth, engine, jobs, notify, reports, review, service, targets, watch
+from .db import Asset, FindingRow, NewerDatabase, Scan, Watched, init_db, session
 from .scanners import mine, tokens
 from .scanners.trust import UNFINISHED, clean, verdict
 from .scanners.trust import answer as trust_answer
@@ -192,6 +192,34 @@ def trust(target: Annotated[str, typer.Argument(help="https git address, a direc
             typer.echo(f"{name}: {text}", err=True)
     if any(text.startswith("error") for text in outcome.values()) or not done and target.startswith(("npm:", "pypi:")):
         raise typer.Exit(1)
+
+
+@app.command("watch")
+def watch_packages(packages: Annotated[list[str] | None, typer.Argument(help="npm:name@1.0.0 or pypi:name, with the version that you use. Without any: show the list")] = None,
+                   authorization: Annotated[str, typer.Option(help="Who allowed reading them, for example: public packages that we use")] = "", as_json: Json = False):
+    """Look at every update of these packages by itself, and send a message if one looks bad. The dashboard has to be running, or call run-due regularly."""
+    with session() as db:
+        if packages:
+            watch.add(db, actor(), " ".join(packages), authorization)
+        show([watch.as_dict(x) for x in db.scalars(select(Watched).order_by(Watched.package))], ["id", "package", "version", "alert", "error"], as_json)
+        if not notify.configured():
+            typer.echo("No messages are sent: neither UNISEC_WEBHOOK_URL nor UNISEC_SMTP_URL is set.", err=True)
+
+
+@app.command("watch-accept")
+def watch_accept(watch_id: int, version: Annotated[str, typer.Argument(help="The new version that you looked at")]):
+    """Say that you looked at an update. Later ones are compared with it."""
+    with session() as db:
+        row = watch.accept(db, actor(), watch_id, version)
+        typer.echo(f"{row.package}: later versions are compared with {row.version}.")
+
+
+@app.command()
+def unwatch(watch_id: int):
+    """Stop looking at the updates of a package."""
+    with session() as db:
+        watch.remove(db, actor(), watch_id)
+        typer.echo("No longer watched.")
 
 
 @app.command("ai-tools")

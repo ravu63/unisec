@@ -68,6 +68,7 @@ elsewhere if you need proof against that.
   check, and programs of the same name in the current folder are never mistaken for the scanners. Scanning a malicious repository is meant to be harmless, but a virus scanner on your computer may react to its files.
 - Messages about new problems go to the chat and mail server you set. They contain the names of assets, the severity and the
   title of problems, and CVE numbers, but no places, evidence or descriptions. Titles can contain names from your systems.
+  Messages about watched packages name the package and its versions.
 - Keys come from the environment. They are never stored in the database and never passed to external scanners.
 - Package names and versions go to OSV, and to PyPI or deps.dev for their licences. Detected service versions go to NVD.
   `UNISEC_OFFLINE=1` stops all of this.

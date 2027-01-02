@@ -57,13 +57,26 @@ def compose(scan: Scan, new: list[FindingRow], attacked: list[FindingRow], broke
     return "unisec: " + ", ".join(about), "\n".join(out).strip()
 
 
+def compose_watched(package: str, what: str, signs: list[str]) -> tuple[str, str]:
+    """The names of packages are public, and without them the message would be of no use."""
+    out = [f"{_clean(package)}: {_clean(what, 300)}", *(f"- {_clean(s)}" for s in signs[:SHOWN])]
+    if len(signs) > SHOWN:
+        out.append(f"- and {len(signs) - SHOWN} more")
+    out += ["", "Do not install this version before you have looked at it." if "malware" not in what else "If it is installed somewhere, treat all keys and passwords on that computer as stolen."
+            ] if "could not be checked" not in what else ["", "So a bad update may go unnoticed. The page Trust check says why."]
+    if url := ENV("UNISEC_URL"):
+        out.append(f"{url.rstrip('/')}/trust")
+    return f"unisec: look at the package {_clean(package)}", "\n".join(out)
+
+
 def send(subject: str, text: str) -> str:
-    """"ok", or which way failed. Never raises, and never repeats an address or password from the settings."""
-    problems = []
+    """"ok", or which way failed: "error" if none worked, "partial" if one did. Never raises, and never repeats an address or password from the settings."""
+    problems, sent = [], False
     for name, setting, way in (("chat", "UNISEC_WEBHOOK_URL", _webhook), ("email", "UNISEC_SMTP_URL", _email)):
         if value := ENV(setting):
             try:
                 way(value, subject, text)
+                sent = True
             except httpx.HTTPStatusError as e:
                 problems.append(f"{name}: HTTP {e.response.status_code}")
             except smtplib.SMTPResponseException as e:
@@ -72,7 +85,7 @@ def send(subject: str, text: str) -> str:
                 problems.append(f"{name}: {type(e).__name__}")
     if problems:
         log.error("message not sent: %s", "; ".join(problems))
-        return "error: " + "; ".join(problems)
+        return ("partial: " if sent else "error: ") + "; ".join(problems)
     return "ok"
 
 

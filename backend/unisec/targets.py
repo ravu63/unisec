@@ -23,6 +23,10 @@ class TargetError(ValueError):
     pass
 
 
+class NotFound(TargetError):
+    """The registry answered, and does not have it"""
+
+
 def check_ip(value: str) -> str:
     ip = ipaddress.ip_address(value.split("%")[0])
     ip = getattr(ip, "ipv4_mapped", None) or ip

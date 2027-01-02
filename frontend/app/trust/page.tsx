@@ -14,6 +14,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { api, useApi, when, type TrustCheck, type TrustFinding } from "@/lib/api";
 import { useMe } from "../shell";
 import { Checks, Failure, Input, Soft, Tag } from "../ui";
+import { Watch } from "./watch";
 
 const waiting = (c?: TrustCheck) => c?.status === "queued" || c?.status === "running";
 
@@ -72,6 +73,7 @@ export default function Trust() {
       )}
       <Failure text={problem || error} />
       {open && <Result key={open.id} check={open} />}
+      <Watch canChange={canCheck} show={(id) => { setShown(id); reload(); }} />
       <Heading level={2} ref={before} tabIndex={-1}>Checked before</Heading>
       {data?.length === 0 && <Text>Nothing yet.</Text>}
       {!!data?.length && (

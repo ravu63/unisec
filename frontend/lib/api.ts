@@ -15,6 +15,7 @@ export type Plan = { asset_id: number; asset: string; leaks: number; findings: n
 
 export type TrustFinding = { rule_id: string; title: string; severity: string; location: string; description: string; evidence: string; remediation: string };
 export type TrustCheck = { id: number; target: string; status: string; requested_by: string; authorization_note: string; error: string | null; result: string | null; created_at: string; finished_at: string | null; details?: { checks: Record<string, string>; overviews: TrustFinding[]; findings: TrustFinding[]; more: number } | null };
+export type Watched = { id: number; package: string; version: string | null; seen: string | null; alert: string | null; accept: boolean; error: string | null; check_id: number | null; requested_by: string; authorization_note: string; checked_at: string | null };
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {

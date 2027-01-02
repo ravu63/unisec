@@ -81,7 +81,7 @@ class Package:
 def _ask(c: httpx.Client, url: str) -> dict:
     r = c.get(url)
     if r.status_code == 404:
-        raise targets.TargetError("This package or version does not exist in the registry")
+        raise targets.NotFound("This package or version does not exist in the registry")
     r.raise_for_status()
     return as_map(r.json())
 
@@ -102,7 +102,7 @@ def npm(c: httpx.Client, name: str, version: str) -> Package:
     v = as_map(as_map(d.get("versions")).get(version))
     dist = as_map(v.get("dist"))
     if not dist.get("tarball"):
-        raise targets.TargetError("This package or version does not exist in the registry")
+        raise targets.NotFound("This package or version does not exist in the registry")
     algorithm, _, value = str(dist.get("integrity") or "").split(" ")[0].partition("-")
     checksum = f"{algorithm}:{base64.b64decode(value).hex()}" if algorithm == "sha512" else f"sha1:{dist.get('shasum')}"
     repository = v.get("repository") or d.get("repository")

@@ -86,6 +86,18 @@ def trust_check():
     return ["the trust check did not finish"]
 
 
+def watched_package():
+    """The schedule finds a later version by itself. Again only the worker can reach the registry."""
+    call("/watch", {"packages": "npm:is-odd@3.0.0", "authorization": NOTE})
+    for _ in range(60):
+        time.sleep(5)
+        p = call("/watch")["packages"][0]
+        if p["checked_at"]:
+            print(f"\nwatched package: {p}")
+            return [] if p["version"] == "3.0.1" and not p["alert"] and not p["error"] else [f"watched package: {p}"]
+    return ["the watched package was not checked"]
+
+
 def main():
     for name, text in FIXTURES.items():
         (FILES / name).parent.mkdir(parents=True, exist_ok=True)
@@ -135,6 +147,7 @@ def main():
 
     problems += automatic_scan(quick)
     problems += trust_check()
+    problems += watched_package()
     log = subprocess.run(["docker", "compose", "logs", "target"], check=True, capture_output=True, text=True).stdout
     problems += [f"the web scan sent something other than a read: {line}" for line in log.splitlines()
                  if "NOT A READ" in line and "OPTIONS" not in line][:20]

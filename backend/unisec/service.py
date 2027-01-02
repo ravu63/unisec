@@ -3,11 +3,11 @@ from collections import Counter
 from datetime import timedelta
 from statistics import median
 
-from sqlalchemy import case, func, or_, select, text, update
+from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.orm import Session, joinedload
 
 from . import components, targets
-from .db import Asset, Audit, FindingRow, Scan, ScanFinding, Threat, TrustCheck, utcnow
+from .db import Asset, Audit, FindingRow, Scan, ScanFinding, Threat, TrustCheck, Watched, utcnow
 from .schema import SEVERITIES
 
 STALE = timedelta(hours=2)
@@ -110,6 +110,12 @@ TRUST_WAITING = 3  # at once: the worker also has scans to do
 TRUST_KEPT = 50
 
 
+def lock(db: Session) -> None:
+    """Simultaneous requests wait for each other, see create_scan"""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(7203151)"))
+
+
 def create_trust_check(db: Session, actor: str, target: str, authorization: str) -> TrustCheck:
     """For a public repository or package. Folders of the server are left to assets and the command line."""
     target = target.strip()
@@ -126,10 +132,9 @@ def create_trust_check(db: Session, actor: str, target: str, authorization: str)
         audit(db, actor, "trust.refused", target, reason=str(e))
         db.commit()
         raise Problem(str(e)) from e
-    if db.get_bind().dialect.name == "postgresql":  # simultaneous requests wait for each other, see create_scan
-        db.execute(text("SELECT pg_advisory_xact_lock(7203151)"))
+    lock(db)
     reap(db)
-    waiting = db.scalars(select(TrustCheck.target).where(TrustCheck.status.in_(("queued", "running")))).all()
+    waiting = db.scalars(select(TrustCheck.target).where(TrustCheck.status.in_(("queued", "running")), TrustCheck.requested_by != SCHEDULE)).all()
     if target in waiting:
         raise Problem("This is being checked already", 409)
     if len(waiting) >= TRUST_WAITING:
@@ -138,16 +143,25 @@ def create_trust_check(db: Session, actor: str, target: str, authorization: str)
     db.add(row)
     db.flush()
     audit(db, actor, "trust.start", f"trust check {row.id}", target=target, authorization=authorization.strip())
-    old = db.scalars(select(TrustCheck).where(TrustCheck.status.not_in(("queued", "running"))).order_by(TrustCheck.id.desc()).offset(TRUST_KEPT - 1)).all()
-    for x in old:
-        db.delete(x)
+    keep_latest(db)
     db.commit()
     return row
+
+
+def keep_latest(db: Session, automatic: bool = False) -> None:
+    """Counted apart: watched packages must not push out what somebody asked for."""
+    mine = TrustCheck.requested_by != SCHEDULE
+    if automatic:  # what still waits for somebody to look at it stays
+        mine = and_(~mine, TrustCheck.id.not_in(select(Watched.check_id).where(Watched.result.is_not(None), Watched.check_id.is_not(None))))
+    for x in db.scalars(select(TrustCheck).where(mine, TrustCheck.status.not_in(("queued", "running"))).order_by(TrustCheck.id.desc()).offset(TRUST_KEPT - 1)).all():
+        db.delete(x)
 
 
 def delete_trust_check(db: Session, actor: str, check_id: int) -> None:
     """Also one that has not finished: after a restart nobody works on it, and it would keep its place until reap()."""
     row = get(db, TrustCheck, check_id)
+    if waiting := db.scalar(select(Watched.package).where(Watched.check_id == check_id, Watched.result.is_not(None))):
+        raise Problem(f"The update of {waiting} waits for somebody to look at this. Accept it first, or stop watching the package", 409)
     audit(db, actor, "trust.delete", f"trust check {row.id}", target=row.target)
     db.delete(row)
     db.commit()

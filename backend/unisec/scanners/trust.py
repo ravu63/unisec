@@ -684,6 +684,12 @@ def scan(root: Path, package: str = "", repo: Repo | None = None, show: Callable
 
 UNFINISHED = "did not finish"
 NEW = "New in "  # begins the description of a sign that an update brings
+UNSURE = "It is not known whether version"
+
+
+def fresh(f: dict) -> bool:
+    """Something rated medium or worse that an update brings, or may bring"""
+    return f["severity"] in ("critical", "high", "medium") and (f["description"].startswith(NEW) or UNSURE in f["description"])
 
 
 def verdict(found: list[Finding]) -> str:
@@ -696,9 +702,13 @@ def verdict(found: list[Finding]) -> str:
     return "no known warning signs in what could be read"
 
 
+def finished(outcome: dict[str, str]) -> bool:
+    return not any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source", "update")) and not any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source", "update"))
+
+
 def answer(found: list[Finding], outcome: dict[str, str]) -> tuple[str, bool]:
     """(result, whether the check finished). A check that broke off must never look like a clean result."""
-    done = not any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source", "update")) and not any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source", "update"))
+    done = finished(outcome)
     result = verdict(found)
     if "update" in outcome and not result.startswith("no known"):
         fresh = sum(f.description.startswith(NEW) for f in found if f.severity in ("critical", "high", "medium"))

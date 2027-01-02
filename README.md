@@ -103,7 +103,7 @@ unisec ai-tools --authorization "My own computer"
 - **What looks wrong:** hidden code, theft of keys, traps for AI assistants, recorded malware.
 - **What it costs:** roughly how many tokens AI tools load from it, and settings that waste them.
 
-Nothing is run. The commands store nothing; the dashboard keeps its latest 50 results, with who asked and why. Tried on 92 well-known honest projects, none got "strong warning signs". The other way round there is no promise: clever malware hides, so the best answer is "no known warning signs", never "safe". [Know the limits](docs/scanners.md#can-this-repository-be-trusted).
+Nothing is run. The commands store nothing; the dashboard keeps the latest 50 that you asked for, with who asked and why. Tried on 92 well-known honest projects, none got "strong warning signs". The other way round there is no promise: clever malware hides, so the best answer is "no known warning signs", never "safe". [Know the limits](docs/scanners.md#can-this-repository-be-trusted).
 
 ## How it works
 
@@ -202,7 +202,15 @@ unisec schedule 1 daily
 unisec notify-test             # after setting a chat webhook or a mail server in .env
 ```
 
-Works with email, Slack, Mattermost and Discord. The message says what, not where: places and evidence stay in the dashboard.
+Packages can be watched too. Every day unisec looks for a new version, compares it with the one before, and writes if something bad may be new: a start script, a brand new package it needs, keys that could now be sent away. It also writes when the version you use is recorded as malware.
+
+```sh
+unisec watch npm:axios@1.8.0 pypi:flask --authorization "Public packages that we use"
+```
+
+In the dashboard this is on the page **Trust check**. Looked at an update and it is fine? Accept it, and later ones are compared with that one. (Like the update check, not in 0.3.0 yet.)
+
+Works with email, Slack, Mattermost and Discord. The message says what, not where: places and evidence stay in the dashboard. Only watched packages are named.
 
 The overview shows whether the number of open problems goes up or down, and how long repairs take.
 
@@ -249,6 +257,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec ai-tools --authorization "My own computer"` | The plugins, skills and tool servers of your AI assistants. Sends nothing |
 | `unisec components 1 app.cdx.json` | Every package with its licence, as a standard list (SBOM) |
 | `unisec schedule 1 weekly` | Scan it by itself from now on |
+| `unisec watch npm:name@1.0.0 --authorization "We use this package"` | Look at every update of a package by itself from now on |
 | `unisec suggest 1` | What to do first |
 | `unisec findings --severity critical` | Search the findings |
 | `unisec status 17 false_positive` | Overrule the inspector |

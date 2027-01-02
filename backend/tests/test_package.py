@@ -50,8 +50,8 @@ def world(monkeypatch):
 
     def answer(request):
         if request.url.host == "api.osv.dev":
-            name = json.loads(request.content)["queries"][0]["package"]["name"] if request.method == "POST" else ""
-            return httpx.Response(200, json={"results": [{"vulns": [{"id": "MAL-1"}] if name == "known-bad" else []}]} if name else {"id": "MAL-1", "summary": "bad"})
+            asked = json.loads(request.content)["queries"] if request.method == "POST" else []
+            return httpx.Response(200, json={"results": [{"vulns": [{"id": "MAL-1"}] if q["package"]["name"] == "known-bad" else []} for q in asked]} if asked else {"id": "MAL-1", "summary": "bad"})
         found = answers.get(str(request.url))
         return httpx.Response(404) if found is None else httpx.Response(200, content=found if isinstance(found, bytes) else json.dumps(found))
     monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))

@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from . import advice, ai, auth, config, engine, jobs, reports, service
-from .db import Asset, Audit, FindingRow, Scan, TrustCheck, User, init_db, session
+from . import advice, ai, auth, config, engine, jobs, notify, reports, service, watch
+from .db import Asset, Audit, FindingRow, Scan, TrustCheck, User, Watched, init_db, session
 from .schema import Kind, Severity, Status
 from .service import Problem
 
@@ -97,6 +97,15 @@ NO_NUL = r"^[^\x00]*$"  # PostgreSQL cannot store it
 class NewTrustCheck(BaseModel):
     target: str = Field(min_length=1, max_length=2000, pattern=NO_NUL)
     authorization: str = Field(max_length=2000, pattern=NO_NUL)
+
+
+class NewWatched(BaseModel):
+    packages: str = Field(min_length=1, max_length=20_000, pattern=NO_NUL)
+    authorization: str = Field(max_length=2000, pattern=NO_NUL)
+
+
+class Accepted(BaseModel):
+    version: str = Field(max_length=300, pattern=NO_NUL)
 
 
 class NewStatus(BaseModel):
@@ -221,6 +230,27 @@ def start_trust_check(body: NewTrustCheck, user: Analyst, db: Db, background: Ba
 @app.delete("/api/trust/{check_id}")
 def delete_trust_check(check_id: int, user: Analyst, db: Db):
     service.delete_trust_check(db, user.username, check_id)
+    return {}
+
+
+@app.get("/api/watch")
+def watched(_u: Viewer, db: Db):
+    return {"packages": [watch.as_dict(x) for x in db.scalars(select(Watched).order_by(Watched.package))], "messages": notify.configured()}
+
+
+@app.post("/api/watch", status_code=201)
+def add_watched(body: NewWatched, user: Analyst, db: Db):
+    return [watch.as_dict(x) for x in watch.add(db, user.username, **body.model_dump())]
+
+
+@app.post("/api/watch/{watch_id}/accept")
+def accept_update(watch_id: int, body: Accepted, user: Analyst, db: Db):
+    return watch.as_dict(watch.accept(db, user.username, watch_id, body.version))
+
+
+@app.delete("/api/watch/{watch_id}")
+def remove_watched(watch_id: int, user: Analyst, db: Db):
+    watch.remove(db, user.username, watch_id)
     return {}
 
 

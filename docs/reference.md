@@ -43,7 +43,10 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `ai-tools` | Check the plugins, skills, hooks and tool servers of the AI assistants on this computer, and estimate their tokens. Stores and sends nothing. `--packages` also checks the packages that tool servers start. Needs `--authorization`; also `--json` |
 | `components ASSET FILE` | Write the list of packages and licences (CycloneDX) |
 | `schedule ASSET EVERY` | Scan automatically: `daily`, `weekly`, `monthly` or `off` |
-| `run-due` | Run the automatic scans that are due. Only needed without the dashboard, for example from cron |
+| `watch [PACKAGE...]` | Look at the updates of these packages every day: `npm:name@1.0.0` or `pypi:name`, with the version in use. Needs `--authorization`. Without a package: show the list. `--json` |
+| `watch-accept ID VERSION` | You looked at this update: compare later ones with it |
+| `unwatch ID` | Stop watching |
+| `run-due` | Run the automatic scans and the checks of watched packages that are due. Only needed without the dashboard, for example from cron |
 | `notify-test` | Send a test message |
 | `check PATH --authorization TEXT` | Check a repository in a pipeline without storing anything. `--base`, `--fail-on`, `--exclude`, `--sarif`, `--summary`, `--annotations` |
 | `scans` | Scan history |
@@ -75,6 +78,8 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 | `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |
 | `GET /api/trust`, `GET /api/trust/{id}` | viewer |
 | `POST /api/trust` with `target` and `authorization` (answers 202, then poll `/api/trust/{id}`), `DELETE /api/trust/{id}` | analyst |
+| `GET /api/watch` | viewer |
+| `POST /api/watch` with `packages` and `authorization`, `POST /api/watch/{id}/accept` with `version`, `DELETE /api/watch/{id}` | analyst |
 | `PATCH /api/findings/{id}` | analyst |
 | `POST /api/findings/{id}/explain`, `POST /api/ai/summary` | analyst |
 | `GET /api/audit`, `GET`, `POST /api/users`, `DELETE /api/users/{name}` | admin |
