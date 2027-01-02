@@ -17,7 +17,7 @@ import { Failure } from "./ui";
 const MeContext = createContext<Me | null>(null);
 export const useMe = () => useContext(MeContext)!;
 
-const LINKS = [["/", "Overview"], ["/assets", "Assets"], ["/scans", "Scans"], ["/findings", "Findings"]];
+const LINKS = [["/", "Overview"], ["/assets", "Assets"], ["/scans", "Scans"], ["/findings", "Findings"], ["/trust", "Trust check"]];
 
 export function Shell({ children }: { children: ReactNode }) {
   const login = usePathname() === "/login";

@@ -110,6 +110,9 @@ else's project, without storing anything:
 unisec trust https://github.com/somebody/project --authorization "Public repository that I want to use"
 ```
 
+The dashboard does the same under **Trust check**, for https addresses and packages. There the latest 50 results are kept until you delete them,
+with who asked and why. They are no assets: their findings do not count as open problems.
+
 **What it looks for**
 
 | Sign | Examples |

@@ -2,9 +2,11 @@
 import { useState, type AnchorHTMLAttributes, type ComponentProps, type ReactNode } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
 import { label } from "@/lib/api";
 
 /** Astryx fields are controlled; these keep their own value, so forms can be read with FormData. */
@@ -33,3 +35,17 @@ export const Soft = ({ children }: { children: ReactNode }) => <Text type="suppo
 
 /** For downloads: next/link would load the address in advance, which creates reports nobody asked for. */
 export const PlainLink = (p: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...p} />;
+
+/** What ran, and why the rest did not. */
+export function Checks({ checks }: { checks: [string, string][] }) {
+  if (!checks.length) return null;
+  const count = (start: string) => checks.filter(([, r]) => r.startsWith(start)).length;
+  const failed = count("error");
+  const skipped = count("skipped");
+  const partial = count("partial");
+  return (
+    <Collapsible defaultIsOpen={false} trigger={<Text>{checks.length - failed - skipped} ran{partial > 0 && `, ${partial} of them partly`}, {skipped} skipped, {failed} failed</Text>}>
+      <VStack gap={1}>{checks.map(([name, r]) => <Text key={name} as="div" className="wrap" weight={r.startsWith("error") ? "bold" : "normal"}>{name}: {r}</Text>)}</VStack>
+    </Collapsible>
+  );
+}

@@ -13,6 +13,7 @@ from . import advice, ai, auth, engine, jobs, notify, reports, review, service, 
 from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
 from .scanners import mine, tokens
 from .scanners.trust import UNFINISHED, clean, verdict
+from .scanners.trust import answer as trust_answer
 from .schema import SEVERITIES, CheckSkipped
 
 app = typer.Typer(no_args_is_help=True, help="Unified vulnerability scanner. Scan only what you are authorised to scan.")
@@ -172,9 +173,7 @@ def trust(target: Annotated[str, typer.Argument(help="https git address, a direc
         found, outcome = engine.collect("trust", target if target.startswith(("npm:", "pypi:")) else targets.validate("code", target, local=True))
     except (targets.TargetError, CheckSkipped) as e:
         raise service.Problem(str(e)) from e
-    unfinished = any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source")) or any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source"))
-    # a check that broke off must never look like a clean result
-    result = verdict(found) if not unfinished or "strong" in verdict(found) else "unknown, because the check did not finish"
+    result, done = trust_answer(found, outcome)
     if as_json:
         typer.echo(json.dumps({"result": result, "checks": outcome, "findings": [f.model_dump() for f in found]}, indent=2, ensure_ascii=False))
     else:
@@ -191,7 +190,7 @@ def trust(target: Annotated[str, typer.Argument(help="https git address, a direc
     for name, text in outcome.items():
         if text != "ok":
             typer.echo(f"{name}: {text}", err=True)
-    if any(text.startswith("error") for text in outcome.values()) or unfinished and target.startswith(("npm:", "pypi:")):
+    if any(text.startswith("error") for text in outcome.values()) or not done and target.startswith(("npm:", "pypi:")):
         raise typer.Exit(1)
 
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 from . import config
 
 MIGRATIONS = Path(__file__).parent / "migrations"
-HEAD = "0006"  # the newest file in migrations/versions
+HEAD = "0007"  # the newest file in migrations/versions
 
 
 def utcnow() -> datetime:
@@ -124,6 +124,21 @@ class ScanFinding(Base):
     __tablename__ = "scan_findings"
     scan_id: Mapped[int] = mapped_column(ForeignKey("scans.id"), primary_key=True)
     finding_id: Mapped[int] = mapped_column(ForeignKey("findings.id"), primary_key=True, index=True)
+
+
+class TrustCheck(Base):
+    """A first look at a repository or package of somebody else. It is no asset, and its findings are not tracked."""
+    __tablename__ = "trust_checks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    target: Mapped[str] = mapped_column(String(2000))
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    requested_by: Mapped[str] = mapped_column(String(200))
+    authorization_note: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None]
+    error: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[str | None] = mapped_column(String(200))
+    details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), deferred=True)  # checks, overviews and findings
 
 
 class Audit(Base):

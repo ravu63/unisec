@@ -682,6 +682,13 @@ def verdict(found: list[Finding]) -> str:
     return "no known warning signs in what could be read"
 
 
+def answer(found: list[Finding], outcome: dict[str, str]) -> tuple[str, bool]:
+    """(result, whether the check finished). A check that broke off must never look like a clean result."""
+    done = not any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source")) and not any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source"))
+    result = verdict(found)
+    return result if done or "strong" in result else "unknown, because the check did not finish", done
+
+
 def _list(title: str, items: list[str], most: int, each: int = 100) -> str:
     return f"{title} ({len(items)}): " + "; ".join(clean(x, each) for x in items[:most]) + ("; and others" if len(items) > most else "") if items else ""
 

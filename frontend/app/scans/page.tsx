@@ -1,21 +1,19 @@
 "use client";
 import { useEffect } from "react";
-import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
 import { pixel, proportional, Table } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { VStack } from "@astryxdesign/core/VStack";
 import { useApi, when, type Scan } from "@/lib/api";
-import { Failure, Soft, Tag } from "../ui";
+import { Checks, Failure, Soft, Tag } from "../ui";
 
 export default function Scans() {
-  const { data, error, reload } = useApi<Scan[]>("/scans");
+  const { data, error, answers, reload } = useApi<Scan[]>("/scans");
   useEffect(() => {
     if (!data?.some((s) => s.status === "queued" || s.status === "running")) return;
     const t = setTimeout(reload, 2000);
     return () => clearTimeout(t);
-  }, [data, error, reload]);
+  }, [data, answers, reload]);
   return (
     <>
       <Heading level={1}>Scans</Heading>
@@ -32,18 +30,5 @@ export default function Scans() {
         ]} />
       )}
     </>
-  );
-}
-
-function Checks({ checks }: { checks: [string, string][] }) {
-  if (!checks.length) return null;
-  const count = (start: string) => checks.filter(([, r]) => r.startsWith(start)).length;
-  const failed = count("error");
-  const skipped = count("skipped");
-  const partial = count("partial");
-  return (
-    <Collapsible defaultIsOpen={false} trigger={<Text>{checks.length - failed - skipped} ran{partial > 0 && `, ${partial} of them partly`}, {skipped} skipped, {failed} failed</Text>}>
-      <VStack gap={1}>{checks.map(([name, r]) => <Text key={name} as="div" className="wrap" weight={r.startsWith("error") ? "bold" : "normal"}>{name}: {r}</Text>)}</VStack>
-    </Collapsible>
   );
 }

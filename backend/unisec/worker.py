@@ -10,3 +10,8 @@ celery.conf.update(task_ignore_result=True, task_time_limit=5400, worker_prefetc
 @celery.task(name="unisec.scan")
 def scan(scan_id: int) -> None:
     engine.execute(scan_id)
+
+
+@celery.task(name="unisec.trust")
+def trust(check_id: int) -> None:
+    engine.check_trust(check_id)

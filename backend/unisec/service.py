@@ -3,11 +3,11 @@ from collections import Counter
 from datetime import timedelta
 from statistics import median
 
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, func, or_, select, text, update
 from sqlalchemy.orm import Session, joinedload
 
 from . import components, targets
-from .db import Asset, Audit, FindingRow, Scan, ScanFinding, Threat, utcnow
+from .db import Asset, Audit, FindingRow, Scan, ScanFinding, Threat, TrustCheck, utcnow
 from .schema import SEVERITIES
 
 STALE = timedelta(hours=2)
@@ -102,6 +102,60 @@ def reap(db: Session) -> None:
     """Scans whose worker died would otherwise stay 'running' and block their asset."""
     db.execute(update(Scan).where(Scan.status.in_(("queued", "running")), Scan.created_at < utcnow() - STALE)
                .values(status="failed", error="The worker stopped before the scan finished", finished_at=utcnow()))
+    db.execute(update(TrustCheck).where(TrustCheck.status.in_(("queued", "running")), TrustCheck.created_at < utcnow() - STALE)
+               .values(status="failed", error="The worker stopped before the check finished", finished_at=utcnow()))
+
+
+TRUST_WAITING = 3  # at once: the worker also has scans to do
+TRUST_KEPT = 50
+
+
+def create_trust_check(db: Session, actor: str, target: str, authorization: str) -> TrustCheck:
+    """For a public repository or package. Folders of the server are left to assets and the command line."""
+    target = target.strip()
+    if len(authorization.strip()) < 10:
+        raise Problem("State who allowed reading it and why (at least 10 characters), for example: public package that I want to install")
+    try:
+        if target.startswith(("npm:", "pypi:")):
+            targets.package_name(target)
+        elif targets.is_git_url(target):
+            targets.web_url(target)
+        else:
+            raise targets.TargetError("Write an https address such as https://github.com/somebody/project, or a package such as npm:name or pypi:name")
+    except targets.TargetError as e:
+        audit(db, actor, "trust.refused", target, reason=str(e))
+        db.commit()
+        raise Problem(str(e)) from e
+    if db.get_bind().dialect.name == "postgresql":  # simultaneous requests wait for each other, see create_scan
+        db.execute(text("SELECT pg_advisory_xact_lock(7203151)"))
+    reap(db)
+    waiting = db.scalars(select(TrustCheck.target).where(TrustCheck.status.in_(("queued", "running")))).all()
+    if target in waiting:
+        raise Problem("This is being checked already", 409)
+    if len(waiting) >= TRUST_WAITING:
+        raise Problem(f"{len(waiting)} checks are waiting already. Try again when one of them has finished", 429)
+    row = TrustCheck(target=target, requested_by=actor, authorization_note=authorization.strip(), status="queued")
+    db.add(row)
+    db.flush()
+    audit(db, actor, "trust.start", f"trust check {row.id}", target=target, authorization=authorization.strip())
+    old = db.scalars(select(TrustCheck).where(TrustCheck.status.not_in(("queued", "running"))).order_by(TrustCheck.id.desc()).offset(TRUST_KEPT - 1)).all()
+    for x in old:
+        db.delete(x)
+    db.commit()
+    return row
+
+
+def delete_trust_check(db: Session, actor: str, check_id: int) -> None:
+    """Also one that has not finished: after a restart nobody works on it, and it would keep its place until reap()."""
+    row = get(db, TrustCheck, check_id)
+    audit(db, actor, "trust.delete", f"trust check {row.id}", target=row.target)
+    db.delete(row)
+    db.commit()
+
+
+def trust_dict(row: TrustCheck, details: bool = False) -> dict:
+    return {k: getattr(row, k) for k in ("id", "target", "status", "requested_by", "authorization_note", "error", "result")} | {
+        "created_at": stamp(row.created_at), "finished_at": stamp(row.finished_at)} | ({"details": row.details} if details else {})
 
 
 def findings_query(*, asset_id=None, scan_id=None, kind=None, severity=None, status=None, q=None):

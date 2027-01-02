@@ -6,18 +6,19 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from . import config, engine, notify, service
-from .db import Asset, Scan, session, utcnow
+from .db import Asset, Scan, TrustCheck, session, utcnow
 
 log = logging.getLogger("unisec")
 TICK = 60  # seconds
 RETRY = timedelta(minutes=10)
 
 
-def enqueue(db, scan: Scan) -> bool:
-    """False: there is no queue, and the caller has to run the scan."""
+def enqueue(db, scan: Scan | TrustCheck) -> bool:
+    """False: there is no queue, and the caller has to run it."""
     if not config.broker_url():
         return False
-    from .worker import scan as task
+    from . import worker
+    task = worker.trust if isinstance(scan, TrustCheck) else worker.scan
     try:
         task.delay(scan.id)
     except Exception as e:

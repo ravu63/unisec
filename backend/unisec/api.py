@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from . import advice, ai, auth, config, engine, jobs, reports, service
-from .db import Asset, Audit, FindingRow, Scan, User, init_db, session
+from .db import Asset, Audit, FindingRow, Scan, TrustCheck, User, init_db, session
 from .schema import Kind, Severity, Status
 from .service import Problem
 
@@ -89,6 +89,14 @@ class Schedule(BaseModel):
 
 class NewScan(BaseModel):
     asset_id: int
+
+
+NO_NUL = r"^[^\x00]*$"  # PostgreSQL cannot store it
+
+
+class NewTrustCheck(BaseModel):
+    target: str = Field(min_length=1, max_length=2000, pattern=NO_NUL)
+    authorization: str = Field(max_length=2000, pattern=NO_NUL)
 
 
 class NewStatus(BaseModel):
@@ -188,6 +196,32 @@ def start_scan(body: NewScan, user: Analyst, db: Db, background: BackgroundTasks
     if not jobs.enqueue(db, row):
         background.add_task(engine.execute, row.id)
     return service.scan_dict(row)
+
+
+@app.get("/api/trust")
+def trust_checks(_u: Viewer, db: Db):
+    service.reap(db)
+    db.commit()
+    return [service.trust_dict(x) for x in db.scalars(select(TrustCheck).order_by(TrustCheck.id.desc()))]
+
+
+@app.get("/api/trust/{check_id}")
+def trust_check(check_id: int, _u: Viewer, db: Db):
+    return service.trust_dict(service.get(db, TrustCheck, check_id), details=True)
+
+
+@app.post("/api/trust", status_code=202)
+def start_trust_check(body: NewTrustCheck, user: Analyst, db: Db, background: BackgroundTasks):
+    row = service.create_trust_check(db, user.username, **body.model_dump())
+    if not jobs.enqueue(db, row):
+        background.add_task(engine.check_trust, row.id)
+    return service.trust_dict(row)
+
+
+@app.delete("/api/trust/{check_id}")
+def delete_trust_check(check_id: int, user: Analyst, db: Db):
+    service.delete_trust_check(db, user.username, check_id)
+    return {}
 
 
 @app.get("/api/findings")

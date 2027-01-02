@@ -74,6 +74,18 @@ def automatic_scan(asset):
     return ["the automatic scan did not start"]
 
 
+def trust_check():
+    """A small, honest package, through the queue: the API has no way to the internet of its own."""
+    i = call("/trust", {"target": "npm:is-odd@3.0.1", "authorization": NOTE})["id"]
+    for _ in range(60):
+        time.sleep(5)
+        c = call(f"/trust/{i}")
+        if c["status"] in ("completed", "failed"):
+            print(f"\ntrust check: {c['status']}, {c['result']}, {c['error']}, {(c['details'] or {}).get('checks')}")
+            return [] if (c["result"] or "").startswith("no known") and c["details"]["checks"].get("source") == "ok" else [f"trust check: {c['result'] or c['error']}"]
+    return ["the trust check did not finish"]
+
+
 def main():
     for name, text in FIXTURES.items():
         (FILES / name).parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +134,7 @@ def main():
     problems += [f"scan {i} of {s[1]} did not finish" for i, s in ids.items()]
 
     problems += automatic_scan(quick)
+    problems += trust_check()
     log = subprocess.run(["docker", "compose", "logs", "target"], check=True, capture_output=True, text=True).stdout
     problems += [f"the web scan sent something other than a read: {line}" for line in log.splitlines()
                  if "NOT A READ" in line and "OPTIONS" not in line][:20]

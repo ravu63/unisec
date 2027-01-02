@@ -79,11 +79,13 @@ Claude Code: about 450 to 670 tokens at the start of every session.
 Result: strong warning signs
 ```
 
-Installing a package? Check the package itself, and whether it is what its public source says (this and the next one are not in 0.3.0 yet, only if you build from `main`):
+Installing a package? Check the package itself, and whether it is what its public source says (this, the **Trust check** page and `unisec ai-tools` are not in 0.3.0 yet, only if you build from `main`):
 
 ```sh
 unisec trust npm:some-package --authorization "Package that I want to install"     # or pypi:some-package
 ```
+
+In the dashboard, paste the same address or name under **Trust check**.
 
 And what your AI assistants have installed already, on this computer:
 
@@ -95,7 +97,7 @@ unisec ai-tools --authorization "My own computer"
 - **What looks wrong:** hidden code, theft of keys, traps for AI assistants, recorded malware.
 - **What it costs:** roughly how many tokens AI tools load from it, and settings that waste them.
 
-Nothing is run, nothing is stored. Tried on 92 well-known honest projects, none got "strong warning signs". The other way round there is no promise: clever malware hides, so the best answer is "no known warning signs", never "safe". [Know the limits](docs/scanners.md#can-this-repository-be-trusted).
+Nothing is run. The commands store nothing; the dashboard keeps its latest 50 results, with who asked and why. Tried on 92 well-known honest projects, none got "strong warning signs". The other way round there is no promise: clever malware hides, so the best answer is "no known warning signs", never "safe". [Know the limits](docs/scanners.md#can-this-repository-be-trusted).
 
 ## How it works
 

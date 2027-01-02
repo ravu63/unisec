@@ -73,6 +73,8 @@ The API process shows an interactive description at `/docs`. The dashboard does 
 | `GET /api/assets/{id}/components` | viewer |
 | `PUT /api/assets/{id}/schedule` | analyst |
 | `POST /api/scans` (answers 202, then poll `/api/scans/{id}`) | analyst |
+| `GET /api/trust`, `GET /api/trust/{id}` | viewer |
+| `POST /api/trust` with `target` and `authorization` (answers 202, then poll `/api/trust/{id}`), `DELETE /api/trust/{id}` | analyst |
 | `PATCH /api/findings/{id}` | analyst |
 | `POST /api/findings/{id}/explain`, `POST /api/ai/summary` | analyst |
 | `GET /api/audit`, `GET`, `POST /api/users`, `DELETE /api/users/{name}` | admin |

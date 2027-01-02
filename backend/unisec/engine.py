@@ -7,12 +7,13 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from . import intel, notify
-from .db import Asset, FindingRow, Scan, ScanFinding, Threat, session, utcnow
-from .scanners import SCANNERS
+from . import intel, notify, targets
+from .db import Asset, FindingRow, Scan, ScanFinding, Threat, TrustCheck, session, utcnow
+from .scanners import SCANNERS, trust
 from .schema import SEVERITIES, CheckPartial, CheckSkipped, Component, Finding
 
 log = logging.getLogger("unisec")
+MAX_SHOWN = 200  # signs of a trust check in the dashboard
 
 
 def run_checks(kind: str, target: str, ports: str | None = None, parts: list[Component] | None = None, unseen: dict | None = None) -> tuple[list[Finding], dict[str, str]]:
@@ -96,6 +97,34 @@ def execute(scan_id: int) -> None:
         db.commit()
         if notify.configured():
             _tell(db, scan, new, attacked)
+
+
+def check_trust(check_id: int) -> None:
+    with session() as db:
+        row = db.get(TrustCheck, check_id)
+        if not row or row.status != "queued":
+            return  # delivered twice, or reaped
+        row.status = "running"
+        db.commit()
+        try:
+            found, checks = collect("trust", row.target)
+            result, _ = trust.answer(found, checks)
+            found.sort(key=lambda f: SEVERITIES.index(f.severity))
+            shown = [f.model_dump(include={"rule_id", "title", "severity", "location", "description", "evidence", "remediation", "references"}) for f in found]
+            for f in shown:  # names of files can hold characters that turn a line around
+                f["title"], f["location"] = trust.clean(f["title"], 500), trust.clean(f["location"], 1000)
+            is_overview = lambda f: f["rule_id"].endswith(".overview")
+            signs = [f for f in shown if not is_overview(f)]
+            details = {"checks": checks, "overviews": [f for f in shown if is_overview(f)], "findings": signs[:MAX_SHOWN], "more": max(0, len(signs) - MAX_SHOWN)}
+            done = {"status": "completed", "result": result, "details": details, "error": None}
+        except (targets.TargetError, CheckSkipped) as e:  # a wrong name, or a repository that does not exist
+            done = {"status": "failed", "error": trust.clean(str(e), 2000)}
+        except Exception as e:
+            log.exception("trust check %s failed", check_id)
+            done = {"status": "failed", "error": trust.clean(f"{type(e).__name__}: {e}", 2000)}
+        # Not through row: meanwhile it may have been reaped or deleted
+        db.execute(update(TrustCheck).where(TrustCheck.id == check_id).values(finished_at=utcnow(), **done))
+        db.commit()
 
 
 def tell_failures(db) -> None:

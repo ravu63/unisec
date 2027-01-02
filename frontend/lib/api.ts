@@ -13,6 +13,9 @@ export type Finding = { id: number; title: string; severity: string; status: str
 
 export type Plan = { asset_id: number; asset: string; leaks: number; findings: number; steps: { title: string; text: string; severity: string | null; exploited: boolean; places: string[]; link: string | null; code: { name: string; content: string }[] }[] };
 
+export type TrustFinding = { rule_id: string; title: string; severity: string; location: string; description: string; evidence: string; remediation: string };
+export type TrustCheck = { id: number; target: string; status: string; requested_by: string; authorization_note: string; error: string | null; result: string | null; created_at: string; finished_at: string | null; details?: { checks: Record<string, string>; overviews: TrustFinding[]; findings: TrustFinding[]; more: number } | null };
+
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method,
@@ -33,15 +36,16 @@ export function useApi<T>(path: string) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
+  const [answers, setAnswers] = useState(0); // for polling: the same error twice changes nothing else
   useEffect(() => {
     let current = true; // a slow old answer must not replace a newer one
     api<T>(path).then(
       (d) => { if (current) { setData(d); setError(""); } },
       (e: Error) => { if (current) setError(e.message); },
-    );
+    ).then(() => { if (current) setAnswers((n) => n + 1); });
     return () => { current = false; };
   }, [path, turn]);
-  return { data, error, reload: useCallback(() => setTurn((t) => t + 1), []) };
+  return { data, error, answers, reload: useCallback(() => setTurn((t) => t + 1), []) };
 }
 
 export const when = (t: string | null) => (t ? new Date(t).toLocaleString() : "-");
