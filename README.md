@@ -79,10 +79,16 @@ Claude Code: about 450 to 670 tokens at the start of every session.
 Result: strong warning signs
 ```
 
-Installing a package? Check the package itself, and whether it is what its public source says (not in 0.3.0 yet, only if you build from `main`):
+Installing a package? Check the package itself, and whether it is what its public source says (this and the next one are not in 0.3.0 yet, only if you build from `main`):
 
 ```sh
 unisec trust npm:some-package --authorization "Package that I want to install"     # or pypi:some-package
+```
+
+And what your AI assistants have installed already, on this computer:
+
+```sh
+unisec ai-tools --authorization "My own computer"
 ```
 
 - **What starts by itself:** install scripts, editor tasks, hooks, and whatever a plugin brings along.
@@ -232,6 +238,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
 | `unisec trust https://github.com/a/b --authorization "I want to use it"` | Signs of malicious code and token costs, before you install something. Also `npm:name`, `pypi:name`. Stores nothing |
+| `unisec ai-tools --authorization "My own computer"` | The plugins, skills and tool servers of your AI assistants. Sends nothing |
 | `unisec components 1 app.cdx.json` | Every package with its licence, as a standard list (SBOM) |
 | `unisec schedule 1 weekly` | Scan it by itself from now on |
 | `unisec suggest 1` | What to do first |

@@ -13,6 +13,7 @@ CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 COMMENT = re.compile(r"<!--(?:[^-]|-(?!->))*+(?:-->|\Z)")
 FENCE = re.compile(r"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1")
 AI_PACKAGES = {"openai", "anthropic", "@anthropic-ai/sdk", "google-genai", "@google/genai", "mistralai", "litellm"}
+MANUAL = re.compile(r"(?mi)^disable-model-invocation:\s*[\"']?(?:true|yes|on|1)\b")  # only the user starts it
 SAMPLE = re.compile(r"(?i)(?:^|/)(?:tests?|testdata|fixtures?|examples?|samples?|docs?|vendor)/")
 
 
@@ -26,6 +27,12 @@ def about(size: str | tuple[int, int]) -> str:
     return f"{low:,.0f} to {high:,.0f}" if high else "0"
 
 
+def imports(path: str, text: str) -> list[tuple[str, str]]:
+    """Files that an instruction file names with @: (as written, seen from the folder of the repository)"""
+    found = [m.replace("\\ ", " ").rstrip(".,;:)") for m in IMPORT.findall(re.sub(r"`[^`\n]*`", "", FENCE.sub("", COMMENT.sub("", text))))[:200]]
+    return [(name, os.path.normpath(PurePosixPath(path).parent / name).replace("\\", "/")) for name in found]
+
+
 def with_imports(repo: Repo, path: str, hops: int = 4, seen: set[str] | None = None) -> str:
     seen = set() if seen is None else seen
     if path in seen or path not in repo.texts:
@@ -33,8 +40,7 @@ def with_imports(repo: Repo, path: str, hops: int = 4, seen: set[str] | None = N
     seen.add(path)
     text = COMMENT.sub("", repo.texts[path])
     out = [text]
-    for name in IMPORT.findall(re.sub(r"`[^`\n]*`", "", FENCE.sub("", text)))[:200] if hops else []:
-        there = os.path.normpath(PurePosixPath(path).parent / name.replace("\\ ", " ").rstrip(".,;:)")).replace("\\", "/")
+    for _, there in imports(path, text) if hops else []:
         out.append(with_imports(repo, there, hops - 1, seen))
     return "\n".join(out)
 
@@ -47,7 +53,7 @@ def _at_start(repo: Repo) -> tuple[dict[str, str], set[str]]:
     own = [p for p in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md") if p in t]
     claude = [with_imports(repo, p, seen=used) for p in [*(own or ["AGENTS.md"]), *rules]]
     for p in t:  # of skills, commands and agents only the name and description
-        if re.match(r"\.claude/(?:skills/[^/]+/SKILL|commands/.+|agents/.+)\.md$", p) and not re.search(r"(?m)^disable-model-invocation:\s*true", front(t[p])):
+        if re.match(r"\.claude/(?:skills/[^/]+/SKILL|commands/.+|agents/.+)\.md$", p) and not MANUAL.search(front(t[p])):
             claude.append("\n".join(re.findall(r"(?m)^(?:name|description|when_to_use):.*(?:\n[ \t]+.*){0,50}", front(t[p])))[:1536])
     cursor = [p for p in t if p.startswith(".cursor/rules/") and p.endswith(".mdc") and re.search(r"(?m)^alwaysApply:\s*true", front(t[p]))]
     copilot = ".github/copilot-instructions.md"

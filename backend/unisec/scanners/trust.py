@@ -8,7 +8,7 @@ import hashlib
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import lru_cache
 from ipaddress import ip_address
 from itertools import islice
@@ -237,8 +237,8 @@ def _lower(severity: str, by: int = 1) -> str:
 class Report:
     """One finding for each rule, file and text, and only the worst five of a rule in one file."""
 
-    def __init__(self, sample: re.Pattern = SAMPLE):
-        self.sample = sample
+    def __init__(self, sample: re.Pattern = SAMPLE, show: Callable[[str], str] = str):
+        self.sample, self.show = sample, show
         self.found: dict[tuple[str, str, str], Finding] = {}
 
     def add(self, rule: str, severity: str, title: str, path: str, line: int, desc: str, fix: str, evidence: str = "", sample: bool = True, same: str | None = None) -> None:
@@ -257,7 +257,7 @@ class Report:
                 return
             del self.found[weakest]
         self.found[key] = Finding(rule_id=f"trust.{rule}", title=title, severity=severity, cwe="CWE-506", location=f"{clean(path, 1000)}:{line}", description=desc,
-                                  remediation=fix, evidence=clean(evidence), dedup_key="trust|" + "|".join(key))
+                                  remediation=fix, evidence=clean(self.show(evidence)), dedup_key="trust|" + "|".join(key))
 
     def paths(self, *rules: str) -> set[str]:
         return {path for (rule, path, _), f in self.found.items() if rule in rules and f.severity in ("critical", "high", "medium")}
@@ -622,9 +622,9 @@ def _orders(repo: Repo, path: str, text: str, out: Report, loaded: set[str]) -> 
 
 # --- the check ------------------------------------------------------------------------------------------------
 
-def scan(root: Path, package: str = "") -> tuple[Repo, list[Finding]]:
-    """package: the folder holds a package of npm or PyPI, as it is installed"""
-    repo, out = starts.read(root, {".git"} if package else starts.NOT_OURS), Report(PACKAGE_SAMPLE if package else SAMPLE)  # a package also brings its node_modules along
+def scan(root: Path, package: str = "", repo: Repo | None = None, show: Callable[[str], str] = str) -> tuple[Repo, list[Finding]]:
+    """package: the folder holds a package of npm or PyPI as it is installed, or a "plugin" of an assistant. repo: read already. show: hides more in the evidence, before it is cut"""
+    repo, out = repo or starts.read(root, {".git"} if package else starts.NOT_OURS), Report(PACKAGE_SAMPLE if package else SAMPLE, show)  # a package also brings its node_modules along
 
     def attempt(path: str, step, *args, all_files: bool = False) -> None:
         """One odd file must not hide what the others contain."""
@@ -638,7 +638,9 @@ def scan(root: Path, package: str = "") -> tuple[Repo, list[Finding]]:
                 repo.stopped = f"the step for {path} failed"
     attempt("start commands", starts.find, repo, all_files=True)
     attempt("start commands", starts.inside_packages, repo, all_files=True)
-    if package:  # npm runs only these three for a package from the registry; the others belong to its developers
+    if package == "plugin":  # nobody opens or installs it as a project
+        repo.starts = [s for s in repo.starts if s.when.startswith("AI assistant")]
+    elif package:  # npm runs only these three for a package from the registry; the others belong to its developers
         repo.starts = [s for s in repo.starts if not s.when.startswith(("npm install", "composer")) or re.fullmatch(r"(?:(?:.+/)?node_modules/(?:@[^/]+/)?[^/]+/)?package\.json", s.file) and re.search(r"\((?:pre|post)?install\b", s.when)]
     loaded: set[str] = set()
     attempt("CLAUDE.md", tokens.with_imports, repo, "CLAUDE.md", 4, loaded, all_files=True)

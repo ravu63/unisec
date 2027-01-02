@@ -168,6 +168,39 @@ or limits.
 - In folders for tests, examples, documentation and bundled code a sign counts one level less.
 - AI tools change quickly. The list of files that they load is from January 2027.
 
+### The AI tools on this computer
+
+`unisec ai-tools` (`scanners/mine.py`) checks what the assistants of this user load: plugins, skills, hooks, commands and tool servers.
+It uses the signs from above, lists what starts by itself, and estimates the tokens of the instructions.
+
+| Assistant | What is read |
+|---|---|
+| Claude Code | installed plugins and skills, also those of your online account, `settings.json`, the tool servers that you use in all projects, commands, agents, `CLAUDE.md` with its imports, `rules/` |
+| Claude Desktop, Cursor, GitHub Copilot, Windsurf, VS Code | tool servers, hooks of Cursor |
+| Codex, Gemini CLI | tool servers, hooks, skills or extensions |
+
+The instructions that Claude Code, Codex, Gemini CLI, GitHub Copilot and Windsurf always load are checked too.
+
+| Sign | Rated |
+|---|---|
+| The signs of a malicious repository, in a plugin, a skill, or a script that a hook starts | as above |
+| A tool server is reached without encryption | medium |
+| Your settings send the traffic of an assistant to another server. Nothing to do if you or your company set it | medium |
+| A tool server loads the newest version of a package at every start | low |
+| A key is written in the settings. Its name is shown, not its value | low |
+
+Nothing is changed, run, stored or sent. With `--packages`, the packages that tool servers start are downloaded and checked like
+`unisec trust npm:name`; then their names go to the registries, OSV and the code hosts.
+
+**Limits**
+
+- Settings of single projects are counted, not opened. Use `unisec trust <folder>` for them. Tool servers that Claude Code keeps for a single
+  project are not in its folder: `claude mcp list` shows them there.
+- If a file that matters cannot be read or understood, or is a link to a place outside of its folder, the result is *unknown*.
+- What hooks and tool servers tell the assistant costs tokens too. That is only known when they run, so it is not counted.
+- Not read: editor extensions, connectors that are set up in an online account, programs that a tool server starts from elsewhere on the disk, and settings that an organisation
+  prescribes.
+
 ## Cloud (`scanners/cloud.py`)
 
 Target: a directory or git URL with configuration files, `aws:<account id>`, or a finished container image (see below).

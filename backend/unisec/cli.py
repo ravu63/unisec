@@ -1,6 +1,7 @@
 """Command line. Uses the same database and engine as the API, so results are the same in both."""
 import getpass
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -10,6 +11,7 @@ from sqlalchemy import select
 
 from . import advice, ai, auth, engine, jobs, notify, reports, review, service, targets
 from .db import Asset, FindingRow, NewerDatabase, Scan, init_db, session
+from .scanners import mine, tokens
 from .scanners.trust import UNFINISHED, clean, verdict
 from .schema import SEVERITIES, CheckSkipped
 
@@ -23,7 +25,7 @@ Json = Annotated[bool, typer.Option("--json", help="Machine-readable output")]
 def setup(ctx: typer.Context):
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    if ctx.invoked_subcommand not in ("trust", "check"):  # these store nothing, and may run in a stranger's folder
+    if ctx.invoked_subcommand not in ("trust", "check", "ai-tools"):  # these store nothing, and may run in a stranger's folder
         init_db()
 
 
@@ -191,6 +193,64 @@ def trust(target: Annotated[str, typer.Argument(help="https git address, a direc
             typer.echo(f"{name}: {text}", err=True)
     if any(text.startswith("error") for text in outcome.values()) or unfinished and target.startswith(("npm:", "pypi:")):
         raise typer.Exit(1)
+
+
+@app.command("ai-tools")
+def ai_tools(authorization: Annotated[str, typer.Option(help="Who allowed reading the settings, for example: my own computer")],
+             packages: Annotated[bool, typer.Option("--packages", help="Also download and check the packages that tool servers start. Sends their names to npm, PyPI, OSV and the code host")] = False, as_json: Json = False):
+    """Check the plugins, skills, hooks and tool servers of the AI assistants on this computer. Changes, runs and stores nothing."""
+    if len(authorization.strip()) < 10:
+        raise typer.BadParameter("--authorization must say who allowed the scan, and why")
+    typer.echo(f"Authorised by: {authorization.strip()}", err=True)
+    found, notes = mine.collect()
+    checked, why = {}, {}
+    for name in sorted({p for t in found if t.on for p in t.packages}) if packages else []:
+        try:
+            signs, outcome = engine.collect("trust", re.sub(r"@(?:latest|[\^~*].*)$", "", name))
+            # files of the package itself that were not read count like those of a plugin
+            left = [f"{k}: {v}" for k, v in outcome.items() if v.startswith("error") or UNFINISHED in v or k == "trust" and v != "ok"]
+            checked[name] = "unknown" if left and "strong" not in verdict(signs) else verdict(signs)
+            why[name] = [*left, *(f"{k}: {v}" for k, v in outcome.items() if k in ("malicious-packages", "source") and v.startswith("skipped"))]
+        except (targets.TargetError, CheckSkipped) as e:
+            checked[name], why[name] = "unknown", [str(e)]
+    answer = mine.result(found)
+    if "strong warning signs" in checked.values():
+        answer = "strong warning signs"
+    elif "strong" not in answer and "unknown" in checked.values():
+        answer = "unknown, because some packages could not be checked"
+    elif answer.startswith("no known") and "points to check" in checked.values():
+        answer = "points to check"
+    checked = {n: x + (f" ({clean('; '.join(why[n]), 200)})" if why[n] else "") for n, x in checked.items()}
+    unclear = [x for t in found if t.on for x in t.unclear] if packages else []
+    if unclear:
+        notes.append(f"What these tool servers load was not recognised, and not checked: {', '.join(unclear[:10])}{' and others' if len(unclear) > 10 else ''}.")
+        if answer.startswith("no known"):
+            answer = "unknown, because some packages could not be checked"
+    if as_json:
+        typer.echo(json.dumps({"result": answer, "tools": [t.shown() for t in found], "packages": checked, "notes": notes}, indent=2, ensure_ascii=False))
+        return
+    for t in sorted(found, key=lambda t: (t.assistant, not t.on, t.kind, t.name.lower())):
+        size = f"about {tokens.about(t.at_start)} tokens at every start" if t.at_start[0] else "no instructions at the start"
+        typer.echo(typer.style(f"\n{clean(t.assistant)}, {f'{t.kind} {clean(t.name)}' if t.kind != 'settings' else 'your settings'} {clean(t.version, 20)}".rstrip(), bold=True) + ("  (switched off)" if not t.on else "  (only in single projects)" if t.single else ""))
+        typer.echo(f"   {clean(t.place, 300)}\n   {size}{f', {tokens.about(t.when_used)} when used' if t.when_used[0] else ''}")
+        for x in t.starts[:12]:
+            typer.echo(f"   starts  {x}")
+        if len(t.starts) > 12:
+            typer.echo(f"   and {len(t.starts) - 12} more")
+        for f in sorted((f for f in t.findings if f.severity != "info"), key=lambda f: SEVERITIES.index(f.severity)):
+            typer.echo(f"   {typer.style(f.severity, fg=COLOR[f.severity])}  {clean(f.title, 300)}  {clean(f.location, 300)}" + (f"\n      > {clean(f.evidence, 300)}" if f.evidence else ""))
+        if t.problem:
+            typer.secho(f"   not read completely: {clean(t.problem, 200)}", fg="yellow")
+    for name, text in checked.items():
+        typer.echo(f"\nPackage {clean(name)}: {text}")
+    on = [t.at_start for t in found if t.on and not t.single]
+    typer.echo(f"\n{len(found)} found. Their instructions cost about {tokens.about((sum(x for x, _ in on), sum(x for _, x in on)))} tokens at every start, if one assistant loaded all of them.")
+    typer.echo("Not counted: what hooks and tool servers say when they run. Nobody can know that without running them.")
+    for x in notes:
+        typer.echo(x)
+    if not packages and any(t.packages or t.unclear for t in found):
+        typer.echo("The packages that tool servers start were not checked. Add --packages for that.")
+    typer.secho(f"\nResult: {answer}", bold=True)
 
 
 @app.command()
