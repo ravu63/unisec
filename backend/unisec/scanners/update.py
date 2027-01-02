@@ -67,8 +67,9 @@ class Side:
     def files(self) -> dict[str, tuple[str, str]]:
         """path without the version -> (path, fingerprint)"""
         out = {}
-        for path, h in _hashes(self.root).items():
-            out[path if (short := self.short(path)) in out else short] = path, h  # a-1.0.js next to a-1.1.js
+        # what names the old version goes first: it was kept, and must not look new because of a-1.1.js next to it
+        for path, h in sorted(_hashes(self.root).items(), key=lambda x: (_same(x[0], self.versions[:1]) == x[0], x)):
+            out[path if (short := self.short(path)) in out else short] = path, h
         return out
 
     def key(self, f: Finding) -> tuple:

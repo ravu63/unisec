@@ -487,7 +487,10 @@ def test_text_that_keeps_one_of_the_versions(pair, version):
     assert "0 files are new, 0 changed, 0 are gone" in overview.description
 
 
-def test_kept_folder_does_not_hide_a_new_one(pair):
+@pytest.mark.parametrize("backwards", [False, True])
+def test_kept_folder_does_not_hide_a_new_one(pair, monkeypatch, backwards):
+    hashes = update._hashes  # every system lists the files of a folder in another order
+    monkeypatch.setattr(update, "_hashes", lambda root: dict(sorted(hashes(root).items(), reverse=backwards)))
     def files(*folders):
         return manifest(scripts={"postinstall": " && ".join(f"node {x}/a.js" for x in folders)}) | {f"{x}/a.js": PROGRAM for x in folders}
     pair(files("1.0.0"), files("1.0.0", "1.1.0") | {"1.0.0/a.js": PROGRAM + "send(1)\n"})
