@@ -56,7 +56,7 @@ export default function Trust() {
   return (
     <>
       <Heading level={1}>Trust check</Heading>
-      <Text as="p">Found a project, a plugin or a package? Look at it here before you install it. Nothing of it is run.</Text>
+      <Text as="p">Found a project, a plugin or a package? Look at it here before you install it. Nothing of it is run. To see what an update of a package newly does, write both versions: <Code>npm:name@1.0.0..1.1.0</Code></Text>
       {canCheck && (
         <Card>
           <form key={added} onSubmit={start}>
@@ -117,7 +117,7 @@ function Result({ check }: { check: TrustCheck }) {
   );
 }
 
-const GAPS: Record<string, string> = { trust: "Signs of malicious code", source: "Comparison with the public source", "malicious-packages": "List of recorded malware" };
+const GAPS: Record<string, string> = { update: "Comparison of the two versions", trust: "Signs of malicious code", source: "Comparison with the public source", "malicious-packages": "List of recorded malware" };
 
 function Details({ id }: { id: number }) {
   const { data, error } = useApi<TrustCheck>(`/trust/${id}`);

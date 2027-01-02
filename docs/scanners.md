@@ -145,6 +145,26 @@ was not compared. Without a tag it uses the commit that the package names, which
 program that does not start by itself and was rewritten completely is named, not rated. If an archive cannot be read to its end, or more
 than 300 files of the source would be needed, the result is *unknown*. The names of the package and its source are sent to the registry, OSV and the code host.
 
+**Updates.** `unisec trust npm:name@1.0.0..1.1.0`, or `pypi:name==1.0..1.1`, reads both versions and says what the second one newly does
+(`scanners/update.py`). `npm:name@1.0.0..` compares with the latest. All checks above run for the new version, and each sign says whether the
+old version had it too, or that this is not known, for example because the source has no tag for the old version. In addition:
+
+| New in the update | Rated |
+|---|---|
+| Something starts on installation, or with every start of Python, that did not before | medium |
+| A program that starts by itself has other content, also if something is missing, apart from the version number | medium; low if it was built anew, or is a `setup.py` |
+| It needs a package that is less than 30 days older than the update, comes from outside the registry (also in `npm-shrinkwrap.json`), or does not exist | medium |
+| It needs another package that has been there for longer | low |
+| The program can do something for the first time: use the network, start programs, run text as code, read environment variables or places with keys | low; medium if one file newly does one of these and uses the network, except in folders for tests, examples and bundled code |
+| npm could prove the source of the old version, and cannot for the new one | low |
+| Another publisher, addresses, files | named, not rated |
+
+The result says how many of the points are new. It does not see: something new in a program that could do the same before, such as another
+receiver in a program that always used the network (the address is named if it is written out), abilities that are hidden in scrambled text or in
+compiled files, and the code of the packages that it needs. Who published it and the proof of the source are only known for npm. If more than
+50 new packages are needed, or one of them cannot be looked up, the result is *unknown*. Their names are sent to the registry. Most updates of well-known packages stay quiet; those
+that really change what runs on installation get *points to check*, such as sharp 0.33 and esbuild 0.25.
+
 **The result** is one of three: *strong warning signs*, *points to check*, or *no known warning signs in what could be read*. It is
 never "safe". A sign says what a file does, not that its author means harm. The overview lists what starts by itself, and the files
 that were not read: too large, binary (except pictures, fonts, sound and video), or not understood. If the check or the

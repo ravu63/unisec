@@ -128,9 +128,20 @@ def image_name(target: str) -> tuple[str, str, str]:
 def package_name(target: str) -> tuple[str, str, str]:
     """(npm or pypi, name, version or nothing) of npm:name@1.0 or pypi:name==1.0"""
     m = re.fullmatch(r"(npm|pypi):((?:@[a-z0-9~_.-]+/)?[A-Za-z0-9~_.-]+)(?:(?:@|==)([A-Za-z0-9.!+_-]+))?", target.strip())
-    if not m or len(target) > 300 or ".." in m[2] or m[2].startswith("@") and m[1] == "pypi":
+    if not m or len(target) > 300 or ".." in m[2] + (m[3] or "") or m[2].startswith("@") and m[1] == "pypi":
         raise TargetError("Packages are written npm:name, npm:name@1.0.0 or pypi:name==1.0.0")
     return m[1], m[2], m[3] or ""
+
+
+def package_versions(target: str) -> list[str]:
+    """One package, or the old and the new version of npm:name@1.0..2.0. Without the second one it means the latest."""
+    m = re.fullmatch(r"(.+?)(@|==)([^@=]+?)\.{2,3}([^@=]*)", target.strip())
+    both = [f"{m[1]}{m[2]}{m[3]}", f"{m[1]}{m[2]}{m[4]}" if m[4] else m[1]] if m else [target.strip()]
+    for x in both:
+        package_name(x)
+    if m and m[3] == m[4]:
+        raise TargetError("Write two different versions, such as npm:name@1.0.0..1.1.0")
+    return both
 
 
 def validate(kind: str, target: str, ports: str | None = None, local: bool = False) -> str:

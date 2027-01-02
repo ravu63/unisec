@@ -65,21 +65,23 @@ def world(monkeypatch):
 
     class World:
         @staticmethod
-        def npm(files, name="demo", raw=None, **meta):
-            data = raw or tgz({"package.json": json.dumps({"name": name})} | files)
-            at = f"https://registry.npmjs.org/{name}/-/x-1.0.0.tgz"
+        def npm(files, name="demo", raw=None, release="1.0.0", day="2027-01-02", **meta):
+            data = raw or tgz({"package.json": json.dumps({"name": name, "version": release})} | files)
+            at = f"https://registry.npmjs.org/{name}/-/x-{release}.tgz"
             version = {"dist": {"tarball": at, "integrity": "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()}, "repository": "github:me/demo"} | meta
-            answers.update({at: data, f"https://registry.npmjs.org/{name.replace('/', '%2F')}": {"dist-tags": {"latest": "1.0.0"}, "versions": {"1.0.0": version}, "time": {"1.0.0": "2027-01-02T00:00:00Z"}}})
+            page = f"https://registry.npmjs.org/{name.replace('/', '%2F')}"
+            before = answers.get(page, {"versions": {}, "time": {"created": f"{day}T00:00:00Z"}})
+            answers.update({at: data, page: {"dist-tags": {"latest": release}, "versions": before["versions"] | {release: version}, "time": before["time"] | {release: f"{day}T00:00:00Z"}}})
 
         @staticmethod
-        def pypi(wheel=None, sdist=None, name="demo"):
+        def pypi(wheel=None, sdist=None, name="demo", release="1.0.0", needs=()):
             urls = []
-            for kind, data, end in (("bdist_wheel", wheel and whl(wheel), "-py3-none-any.whl"), ("sdist", sdist and tgz(sdist, "demo-1.0.0/"), ".tar.gz")):
+            for kind, data, end in (("bdist_wheel", wheel and whl(wheel), "-py3-none-any.whl"), ("sdist", sdist and tgz(sdist, f"demo-{release}/"), ".tar.gz")):
                 if data:
-                    at = f"https://files.pythonhosted.org/demo-1.0.0{end}"
+                    at = f"https://files.pythonhosted.org/{name}-{release}{end}"
                     answers[at] = data
                     urls.append({"packagetype": kind, "filename": at.rpartition("/")[2], "url": at, "digests": {"sha256": hashlib.sha256(data).hexdigest()}})
-            answers[f"https://pypi.org/pypi/{name}/json"] = {"info": {"name": name, "version": "1.0.0", "project_urls": {"Tracker": "https://github.com/me/demo/issues", "Source": "https://github.com/me/demo"}}, "urls": urls}
+            answers[f"https://pypi.org/pypi/{name}/json"] = answers[f"https://pypi.org/pypi/{name}/{release}/json"] = {"info": {"name": name, "version": release, "requires_dist": list(needs), "project_urls": {"Tracker": "https://github.com/me/demo/issues", "Source": "https://github.com/me/demo"}}, "urls": urls}
 
         @staticmethod
         def source(files, **more):
@@ -573,8 +575,11 @@ def test_hostile_line_does_not_stop_the_check():
     assert package._difference("x = 1\n", "x = 1\nversion = (" + "1" * 50_000 + "x\n", ".py")[0].startswith("version")
 
 
-def test_block_of_the_tool_for_windows_wheels():
+@pytest.mark.parametrize("old", [False, True])
+def test_block_of_the_tool_for_windows_wheels(old):
     block = ("# start delvewheel patch\ndef _delvewheel_patch_1_13_4():\n    import os\n    if os.path.isdir(libs_dir := os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir, 'numpy.libs'))):\n"
              "        os.add_dll_directory(libs_dir)\n\n\n_delvewheel_patch_1_13_4()\ndel _delvewheel_patch_1_13_4\n# end delvewheel patch\n")
+    if old:  # before 1.9
+        block = block.replace("if os.path.isdir(libs_dir := ", "libs_dir = ").replace("'numpy.libs'))):", "'numpy.libs'))\n    if os.path.isdir(libs_dir):")
     assert package._difference("x = 1\n" * 3, block + "x = 1\n" * 3, ".py") == ("", False)
     assert package._difference("x = 1\n" * 3, block.replace("(libs_dir)\n", "(libs_dir)\n        send(os.environ)\n") + "x = 1\n" * 3, ".py")[0]

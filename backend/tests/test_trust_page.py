@@ -57,6 +57,19 @@ def test_refused_targets(client, answer, target):  # noqa: F811
     assert answer["asked"] == []
 
 
+def test_two_versions_of_a_package(client, answer):  # noqa: F811
+    assert start(client, "npm:demo@1.0.0..1.1.0").status_code == 202
+    assert start(client, "npm:demo@1.0.0..1.0.0").status_code == 400
+    assert answer["asked"] == [("trust", "npm:demo@1.0.0..1.1.0")]
+
+
+def test_what_is_new_comes_first(client, answer):  # noqa: F811
+    answer["found"] = [sign("source.overview", "info"), sign("update.overview", "info"), sign("trust.overview", "info")]
+    start(client, "npm:demo@1.0.0..1.1.0")
+    shown = client.get("/api/trust/1").json()["details"]["overviews"]
+    assert [f["rule_id"] for f in shown] == ["update.overview", "source.overview", "trust.overview"]
+
+
 def test_private_address_is_refused(client, monkeypatch):  # noqa: F811
     monkeypatch.delenv("UNISEC_ALLOW_PRIVATE", raising=False)
     assert start(client, "https://127.0.0.1/a").status_code == 400

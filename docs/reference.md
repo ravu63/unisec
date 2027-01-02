@@ -39,7 +39,7 @@ The worker is started with `celery -A unisec.worker worker`. On Windows, add `--
 | `assets` | List assets |
 | `revoke ASSET` | Withdraw the authorisation |
 | `scan ASSET` | Scan now. `--fail-on SEVERITY` |
-| `trust ADDRESS` | Look for signs of malicious code in a repository or package (`npm:name`, `pypi:name==1.0`) before you use it, and estimate its tokens. Stores nothing. Needs `--authorization`; exit code 1 if a check broke off, whatever was found. `--json` gives the result, the state of each check and the findings |
+| `trust ADDRESS` | Look for signs of malicious code in a repository or package (`npm:name`, `pypi:name==1.0`) before you use it, or what an update of a package newly does (`npm:name@1.0.0..1.1.0`), and estimate its tokens. Stores nothing. Needs `--authorization`; exit code 1 if a check broke off, whatever was found. `--json` gives the result, the state of each check and the findings |
 | `ai-tools` | Check the plugins, skills, hooks and tool servers of the AI assistants on this computer, and estimate their tokens. Stores and sends nothing. `--packages` also checks the packages that tool servers start. Needs `--authorization`; also `--json` |
 | `components ASSET FILE` | Write the list of packages and licences (CycloneDX) |
 | `schedule ASSET EVERY` | Scan automatically: `daily`, `weekly`, `monthly` or `off` |

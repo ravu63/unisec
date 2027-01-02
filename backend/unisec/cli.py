@@ -163,7 +163,7 @@ def check(path: str, authorization: Annotated[str, typer.Option(help="Who author
 
 
 @app.command()
-def trust(target: Annotated[str, typer.Argument(help="https git address, a directory, or a package such as npm:name@1.0.0 or pypi:name")],
+def trust(target: Annotated[str, typer.Argument(help="https git address, a directory, or a package such as npm:name@1.0.0 or pypi:name. An update: npm:name@1.0.0..1.1.0")],
           authorization: Annotated[str, typer.Option(help="Who allowed reading it, for example: public repository that I want to use")], as_json: Json = False):
     """Look for signs of malicious code in a repository or package before you use it, and estimate what AI tools load from it. Runs and stores nothing."""
     if len(authorization.strip()) < 10:

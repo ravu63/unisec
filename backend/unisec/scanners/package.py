@@ -15,13 +15,14 @@ import tempfile
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlsplit
 
 import httpx
+from packaging.markers import Marker
 
 from .. import intel, targets, tools
 from ..schema import CheckPartial, CheckSkipped, Finding
@@ -48,14 +49,16 @@ QUIET_PY = re.compile(r"""\s*#(?!.*(?:coding[:=]|\"{3}|'{3})).*""")
 FIXED = r"""(?:"[\w.+: -]*"|'[\w.+: -]*'|[\d.]++|None)"""
 NAMED = re.compile(rf"""(?i)\s*(?:(?:export|const|let|var)\s+)*(?:["']?[\w$.]*(?:version|commit|date)_*(?:tuple|id|info)?_*["']?\s*[:=]\s*)+(?:{FIXED}|\((?:{FIXED}|[,\s])*\))\s*[;,]?\s*""")
 # The same in other forms, such as .version("1.0.0") or VERSION: string = "1.0.0", and a line inside a longer comment
-_TEXT = r"""(?:"[^"\\{]*"|'[^'\\{]*')"""
+_TEXT = r"""(?:"(?:[^"\\{/|&;`$<>]|/(?!/))*+"|'(?:[^'\\{/|&;`$<>]|/(?!/))*+')"""  # no address and no command
 STAMP = re.compile(r"""^(?:(?:export|const|var|let|public|static|final|readonly|private|string|str)\s+)*["']?[\w.$-]*?(?:version|Version|VERSION|commit|Commit|COMMIT|(?<![a-z])date|Date|(?<!UP)DATE)"""
                    r"""(?:_?(?:info|tuple|id|hash|sha|time|str|string|number))?_*["']?(?:\s*:\s*[\w.]+)?\s*[=:(]\s*(?:\w*version\w*\s*=\s*)?"""
                    rf"""(?:{_TEXT}|[\w.+-]*\d|None|null|undefined|true|false|[(\[](?:[\d\s,.]|{_TEXT})*[)\]])\)?[\s;,]*$""")
+QUIET_SH = re.compile(r"""\s*#(?!!)[^"'`$\\]*""")  # a quote could end a text that began above
+SITE = re.compile(r"^(?:sdist|(?:system-)?wheel)/(?:src/|[^/]+\.data/(?:pure|plat)lib/)?(?:site|user)customize\.py$")  # Python imports these two at every start
 REMARK = re.compile(r"\s*\*(?!/)[^()`=]*")
 
 # What delvewheel, the usual tool for it, adds to wheels for Windows. Word for word, so that nothing can hide in it
-DELVEWHEEL = re.compile(r"""# start delvewheel patch\r?\ndef (_delvewheel_patch_[\d_]+)\(\):\r?\n    import os\r?\n    if os\.path\.isdir\(libs_dir := os\.path\.abspath\(os\.path\.join\(os\.path\.dirname\(__file__\), (?:os\.pardir, )+'[\w.-]+'\)\)\):\r?\n"""
+DELVEWHEEL = re.compile(r"""# start delvewheel patch\r?\ndef (_delvewheel_patch_[\d_]+)\(\):\r?\n    import os\r?\n    (?:if os\.path\.isdir\(libs_dir := os\.path\.abspath\(os\.path\.join\(os\.path\.dirname\(__file__\), (?:os\.pardir, )+'[\w.-]+'\)\)|libs_dir = os\.path\.abspath\(os\.path\.join\(os\.path\.dirname\(__file__\), (?:os\.pardir, )+'[\w.-]+'\)\)\r?\n    if os\.path\.isdir\(libs_dir)\):\r?\n"""
                         r"""        os\.add_dll_directory\(libs_dir\)\s+\1\(\)\r?\ndel \1\r?\n# end delvewheel patch""")
 
 
@@ -68,7 +71,9 @@ class Package:
     source: str = ""  # git address
     folder: str = ""  # of the package in the source
     commit: str = ""
-    needs: int = 0  # other packages that come with it
+    needs: dict[str, str] = field(default_factory=dict)  # other packages that come with it, and which version
+    publisher: str = ""
+    proof: bool = False  # npm can prove from which source it was built
     files: list[tuple[str, str, str]] = field(default_factory=list)  # (address, checksum as "sha512:<hex>", folder for it)
     left: list[str] = field(default_factory=list)  # what was not looked at, and why
 
@@ -103,7 +108,18 @@ def npm(c: httpx.Client, name: str, version: str) -> Package:
     repository = v.get("repository") or d.get("repository")
     commit = str(v.get("gitHead") or "")
     return Package("npm", name, version, str(as_map(d.get("time")).get(version) or "")[:10], git_address(repository), str(as_map(repository).get("directory") or "").strip("./"),
-                   commit if re.fullmatch(r"[0-9a-f]{40}", commit) else "", len({**as_map(v.get("dependencies")), **as_map(v.get("optionalDependencies"))}), [(str(dist["tarball"]), checksum, "")])
+                   commit if re.fullmatch(r"[0-9a-f]{40}", commit) else "", {str(k): str(x) for k, x in {**as_map(v.get("dependencies")), **as_map(v.get("optionalDependencies"))}.items()},
+                   str(as_map(v.get("_npmUser")).get("name") or ""), bool(as_map(dist.get("attestations"))), [(str(dist["tarball"]), checksum, "")])
+
+
+def _only_extra(need: str) -> bool:
+    """Whether pip installs this only if somebody asks for an extra. Every other condition counts as true: the computer can be any."""
+    _, found, marker = need.partition(";")
+    try:
+        marker = re.sub(r'\b(?!extra\b)\w+ (?:[<>=!~]+|in|not in) "[^"]*"|"[^"]*" (?:[<>=!~]+|in|not in) (?!extra\b)\w+', 'extra == ""', str(Marker(marker)))
+        return bool(found) and not Marker(marker).evaluate({"extra": ""})
+    except (ValueError, RecursionError):  # not understood: better one too many
+        return False
 
 
 def pypi(c: httpx.Client, name: str, version: str) -> Package:
@@ -122,7 +138,7 @@ def pypi(c: httpx.Client, name: str, version: str) -> Package:
     if not chosen:
         raise targets.TargetError("This version has no files that can be checked")
     p = Package("PyPI", str(info.get("name") or name), str(info.get("version") or version), str(chosen[0][0].get("upload_time") or "")[:10], source,
-                needs=len([r for r in info.get("requires_dist") or [] if "extra ==" not in str(r)]),
+                needs={m[0]: str(r) for r in info.get("requires_dist") or [] if not _only_extra(str(r)) and (m := re.match(r"[\w.-]+", str(r)))},
                 files=[(str(u.get("url")), f"sha256:{as_map(u.get('digests')).get('sha256')}", folder) for u, folder in chosen])
     if len(urls) > len(chosen):
         p.left.append(f"{len(urls) - len(chosen)} other files of this version. pip may choose one of them on your computer")
@@ -261,7 +277,15 @@ def opened(p: Package) -> Iterator[tuple[Package, Path, list[str]]]:
             to = Path(d, "package", folder)
             to.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryFile() as f, intel.client() as c:
-                _download(c, url, checksum, f)
+                for left in (2, 1, 0):  # large ones sometimes stop halfway
+                    try:
+                        _download(c, url, checksum, f)
+                        break
+                    except httpx.HTTPError as e:
+                        if not left:
+                            raise targets.TargetError(f"The package could not be downloaded: {type(e).__name__}. Try again later") from e
+                        f.seek(0)
+                        f.truncate()
                 blocked += [f"{folder}/{b}".strip("/") for b in unpack(f, to, url.endswith(".whl"), p.left, p.ecosystem == "PyPI" and zipfile.is_zipfile(f))]
         yield p, Path(d, "package"), blocked
 
@@ -354,17 +378,24 @@ def _blob(raw: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
 
 
+def _number(m: re.Match) -> str:
+    """A version number becomes 0.0.0. The address of a computer stays."""
+    ip = re.fullmatch(r"(?:\d{1,3}\.){3}\d{1,3}", m[0]) and max(map(int, m[0].split("."))) < 256 and not m.string[max(0, m.start() - 1):m.start()].isalpha()
+    return m[0] if ip or m.string.endswith("://", 0, m.start()) else "0.0.0"
+
+
 def _difference(was: str, now: str, suffix: str) -> tuple[str, bool]:
-    """(the first line that somebody added, whether most of the source is gone). A file that was built is different from beginning to end.
+    """(the lines that somebody added, or only the first if the file was built; whether most of the source is gone). A file that was built is different from beginning to end.
     The version number does not count, because many projects write it into their files."""
     def plain(s: str) -> list[str]:
         s = BANNER.sub("", s, count=1) if suffix in JS else DELVEWHEEL.sub("", s, count=1)
-        return [re.sub(r"(?<!\d)\d++(?:\.\d+)+[\w.+-]*", "0.0.0", x.rstrip()) for x in s.splitlines() if x.strip()]
+        return [re.sub(r"(?<!\d)\d++(?:\.\d+)+[\w.+-]*", _number, x.rstrip()) for x in s.splitlines() if x.strip()]
     old, new = plain(was), plain(now)
-    quiet = QUIET_JS if suffix in JS else QUIET_PY if suffix in (".py", ".pyw") else NAMED
+    quiet = QUIET_JS if suffix in JS else QUIET_PY if suffix in (".py", ".pyw") else QUIET_SH if suffix in (".sh", ".bash") else NAMED
     added = Counter(new) - Counter(old)
-    line = next((x for x in new if x in added and not quiet.fullmatch(x) and not NAMED.fullmatch(x) and not REMARK.fullmatch(x) and not (len(x) < 500 and STAMP.match(x.strip()))), "")
-    return line, len(set(old) & set(new)) < 0.8 * len(set(old))
+    built = len(set(old) & set(new)) < 0.8 * len(set(old))
+    lines = (x for x in new if x in added and not quiet.fullmatch(x) and not NAMED.fullmatch(x) and not REMARK.fullmatch(x) and not (len(x) < 500 and STAMP.match(x.strip())))
+    return next(lines, "") if built else "\n".join(lines), built
 
 
 def _manifest(p: Package, root: Path, by_name: dict, get, unseen: list[str]) -> tuple[list[Finding], str | None, dict]:
@@ -416,36 +447,46 @@ def _note(title: str, desc: str, evidence: str) -> Finding:
                    remediation="Nothing to do. Use this to judge how well the package can be checked.", dedup_key="source|overview")
 
 
+def started(repo: starts.Repo) -> set[str]:
+    """Programs that run on installation, or with every start of Python"""
+    return {t for s in repo.starts if s.when.startswith("npm") for t in starts.targets(repo, s)} | {
+        x for x, text in repo.texts.items() if x in ("sdist/setup.py", "binding.gyp") or SITE.search(x) or x.endswith(".pth") and any(line.startswith(("import ", "import\t")) for line in text.removeprefix("\ufeff").splitlines())}
+
+
 @contextlib.contextmanager
 def checks(target: str):
-    with opened(find(target)) as (p, root, blocked):
-        def look():
-            repo, found = trust.scan(root, p.ecosystem)
-            repo.blocked += blocked
-            repo.unread += p.left
-            if b := _unseen(blocked):
-                repo.stopped = repo.stopped or f"part of the package could not be unpacked, such as {clean(b, 100)}"
-            return repo, found
-        looked = lru_cache(maxsize=1)(look)
+    with opened(find(target)) as it:
+        yield checks_of(*it)[1]
 
-        def source() -> list[Finding]:
-            repo, found = looked()
-            started = {t for s in repo.starts if s.when.startswith("npm") for t in starts.targets(repo, s)} | {x for x, text in repo.texts.items() if x in ("sdist/setup.py", "binding.gyp") or x.endswith(".pth") and re.search(r"(?m)^import[ \t]", text)}
-            try:
-                return compare(p, root, found, started)
-            except RuntimeError as e:
-                if "could not read Username" not in str(e):  # Git asks for a login if a repository does not exist, or is private
-                    raise
-                return [_note("The named source is not public", "The package could not be compared with it.", p.source)]
 
-        def about() -> list[Finding]:
-            f = trust.overview(looked()[0])
-            f.location = "whole package"
-            f.title = f"{clean(p.name)} {clean(p.version)}{f', published {p.published}' if p.published else ''}: what starts by itself, and what was not read"
-            f.description = f.description.replace("the code of the packages it installs", f"the {p.needs} packages that it installs in addition").replace("the repository is safe", "the package is safe")
-            return [f]
-        known = trust.checks_for(root, looked)
-        yield {"trust": known["trust"], "source": source, "trust-overview": about, "ai-tokens": known["ai-tokens"],
-               "malicious-packages": lambda: [f for f in intel.osv_lookup([(p.ecosystem, p.name, p.version, "the package itself")]) if f.rule_id.startswith("malicious.")]}
+def checks_of(p: Package, root: Path, blocked: list[str], plain: Callable[[str], str] | None = None):
+    """(what was read and its signs, the checks). plain: see trust.Report"""
+    def look():
+        repo, found = trust.scan(root, p.ecosystem, plain=plain)
+        repo.blocked += blocked
+        repo.unread += p.left
+        if b := _unseen(blocked):
+            repo.stopped = repo.stopped or f"part of the package could not be unpacked, such as {clean(b, 100)}"
+        return repo, found
+    looked = lru_cache(maxsize=1)(look)
+
+    def source() -> list[Finding]:
+        repo, found = looked()
+        try:
+            return compare(p, root, found, started(repo))
+        except RuntimeError as e:
+            if "could not read Username" not in str(e):  # Git asks for a login if a repository does not exist, or is private
+                raise
+            return [_note("The named source is not public", "The package could not be compared with it.", p.source)]
+
+    def about() -> list[Finding]:
+        f = trust.overview(looked()[0])
+        f.location = "whole package"
+        f.title = f"{clean(p.name)} {clean(p.version)}{f', published {p.published}' if p.published else ''}: what starts by itself, and what was not read"
+        f.description = f.description.replace("the code of the packages it installs", f"the {len(p.needs)} packages that it installs in addition").replace("the repository is safe", "the package is safe")
+        return [f]
+    known = trust.checks_for(root, looked)
+    return looked, {"trust": known["trust"], "source": source, "trust-overview": about, "ai-tokens": known["ai-tokens"],
+           "malicious-packages": lambda: [f for f in intel.osv_lookup([(p.ecosystem, p.name, p.version, "the package itself")]) if f.rule_id.startswith("malicious.")]}
 
 

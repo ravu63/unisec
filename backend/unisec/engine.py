@@ -115,7 +115,7 @@ def check_trust(check_id: int) -> None:
                 f["title"], f["location"] = trust.clean(f["title"], 500), trust.clean(f["location"], 1000)
             is_overview = lambda f: f["rule_id"].endswith(".overview")
             signs = [f for f in shown if not is_overview(f)]
-            details = {"checks": checks, "overviews": [f for f in shown if is_overview(f)], "findings": signs[:MAX_SHOWN], "more": max(0, len(signs) - MAX_SHOWN)}
+            details = {"checks": checks, "overviews": sorted((f for f in shown if is_overview(f)), key=lambda f: f["rule_id"] != "update.overview"), "findings": signs[:MAX_SHOWN], "more": max(0, len(signs) - MAX_SHOWN)}
             done = {"status": "completed", "result": result, "details": details, "error": None}
         except (targets.TargetError, CheckSkipped) as e:  # a wrong name, or a repository that does not exist
             done = {"status": "failed", "error": trust.clean(str(e), 2000)}

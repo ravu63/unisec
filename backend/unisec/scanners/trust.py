@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from defusedxml import ElementTree
 
-from .. import tools
+from .. import targets, tools
 from ..schema import SEVERITIES, CheckPartial, Finding
 from . import code, starts, tokens
 from .code import COMMENT
@@ -71,14 +71,14 @@ THEN = re.compile(r"\b(?:axios|fetch|got)\b[^\n;]{0,300}?\.then\(\s{0,5}(?:async
 CALLED = re.compile(r"\b(?:exec(?:Sync)?|spawn(?:Sync)?|os\.system|popen|Popen|check_call|check_output|run|call)\s{0,5}\(\s{0,5}(?:f|r)?(\"(?:[^\"\\\n]|\\.)*+\"|'(?:[^'\\\n]|\\.)*+'|`[^`]*+`)")
 
 
-def _two_steps(text: str) -> re.Match | None:
-    """Decoded or downloaded into a variable, and the variable is run."""
+def _two_steps(text: str) -> tuple[re.Match, str] | None:
+    """Decoded or downloaded into a variable, and the variable is run. (where it is run, everything from the decoding on)"""
     if not CALL.search(text) and "Function" not in text or not any(w in text for w in STEP_WORDS):
         return None
     for m in islice(STEP.finditer(text), 2000):
         if run := re.compile(rf"(?<![.\w])(?:exec|eval|Function)\(\s{{0,20}}(?:compile\(\s{{0,20}})?{m[1]}\b(?!\s*\()").search(text, m.end(), m.end() + 2000):
-            return run
-    return THEN.search(text)
+            return run, text[m.start():run.end()]
+    return (m, m[0]) if (m := THEN.search(text)) else None
 
 
 DOWNLOADS = re.compile(r"requests|httpx|urlopen|fetch|axios")
@@ -235,23 +235,25 @@ def _lower(severity: str, by: int = 1) -> str:
 
 
 class Report:
-    """One finding for each rule, file and text, and only the worst five of a rule in one file."""
+    """One finding for each rule, file and text, and only the worst five of a rule in one file.
+    plain: two versions will be compared. Then a finding is known by its complete text in this form, and more are kept, because a new one can come after five old ones."""
 
-    def __init__(self, sample: re.Pattern = SAMPLE, show: Callable[[str], str] = str):
-        self.sample, self.show = sample, show
+    def __init__(self, sample: re.Pattern = SAMPLE, show: Callable[[str], str] = str, plain: Callable[[str], str] | None = None):
+        self.sample, self.show, self.plain = sample, show, plain
         self.found: dict[tuple[str, str, str], Finding] = {}
 
-    def add(self, rule: str, severity: str, title: str, path: str, line: int, desc: str, fix: str, evidence: str = "", sample: bool = True, same: str | None = None) -> None:
-        """same: what makes this the same finding in the next scan. Default: the evidence."""
+    def add(self, rule: str, severity: str, title: str, path: str, line: int, desc: str, fix: str, evidence: str = "", sample: bool = True, same: str | None = None, whole: str = "") -> None:
+        """same: what makes this the same finding in the next scan. Default: the evidence. whole: the complete text, if the evidence is only a part of it."""
         if sample and self.sample.search(path):
             severity = _lower(severity)
             desc += " Rated one level lower because of the folder it is in: tests, examples and bundled code often look like this."
-        key = (rule, path, hashlib.sha256((evidence if same is None else same).strip().encode("utf-8", "replace")).hexdigest()[:16])
+        text = self.plain(f"{whole or evidence}|{same or ''}") if self.plain else evidence if same is None else same
+        key = (rule, path, hashlib.sha256(text.strip().encode("utf-8", "replace")).hexdigest()[:16])
         rank = SEVERITIES.index(severity)
         if key in self.found and SEVERITIES.index(self.found[key].severity) <= rank:
             return
         others = [k for k in self.found if k[:2] == key[:2]] if key not in self.found else []
-        if len(others) >= 5:
+        if len(others) >= (50 if self.plain else 5):
             weakest = max(others, key=lambda k: SEVERITIES.index(self.found[k].severity))
             if SEVERITIES.index(self.found[weakest].severity) <= rank:
                 return
@@ -345,9 +347,9 @@ def _build(path: str, text: str, out: Report) -> None:
     title, desc = "Building or installing runs downloaded or hidden code", "This file runs while the project is built or installed."
     low = path.lower()
     if BUILD.search(path):
-        runs = [m for c in islice(CALL.finditer(text), 20_000) if (m := CODE_EXEC.match(text, c.start(), c.start() + 700)) and "\n" in m[0] and not _only_named(text, m)] + [m for m in [_two_steps(text)] if m]
-        for m in runs[:20]:  # those within one line follow below
-            out.add("build", "high" if DOWNLOADS.search(m[0]) else "critical", title, path, text.count("\n", 0, m.start()) + 1, desc, LOOK, m[0])
+        runs = [m for c in islice(CALL.finditer(text), 20_000) if (m := CODE_EXEC.match(text, c.start(), c.start() + 700)) and "\n" in m[0] and not _only_named(text, m)]
+        for m, whole in [(m, _whole(text, m)) for m in runs[:20]] + [x for x in [_two_steps(text)] if x]:  # those within one line follow below
+            out.add("build", "high" if DOWNLOADS.search(m[0]) else "critical", title, path, text.count("\n", 0, m.start()) + 1, desc, LOOK, m[0], whole=whole)
         for m in islice(DOWNLOADED.finditer(text), 20):
             if RUNNABLE.search(name := m[1] or m[2]) and re.search(rf"(?:os\.system|os\.startfile|Popen|run|call|check_call)\(\[?[^\n)]{{0,100}}{re.escape(name)}", text[m.end():m.end() + 20_000]):
                 out.add("build", "medium", title, path, text.count("\n", 0, m.start()) + 1, desc, LOOK, m[0])
@@ -360,7 +362,7 @@ def _build(path: str, text: str, out: Report) -> None:
                 part = re.sub(r"(['\"])\s*,\s*(['\"])", " ", shorten(line))  # ["powershell", "-enc", "..."] is one command
                 code_run = next((m for c in CALL.finditer(part) if (m := CODE_EXEC.match(part, c.start(), c.start() + 700))), None)
                 if code_run or DECODE_EXEC.search(part) or FETCH_EXEC.search(part) or _run_after_download(part):
-                    out.add("build", "high" if (code_run and DOWNLOADS.search(code_run[0])) or not (code_run or DECODE_EXEC.search(part)) else "critical", title, path, n, desc, LOOK, part)
+                    out.add("build", "high" if (code_run and DOWNLOADS.search(code_run[0])) or not (code_run or DECODE_EXEC.search(part)) else "critical", title, path, n, desc, LOOK, part, whole=line)
     elif re.search(r"\.(?:csproj|vbproj|fsproj|vcxproj|props|targets)$", low):
         text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text.lstrip("\ufeff"))  # it can name an encoding that is no longer true
         found = []
@@ -378,7 +380,7 @@ def _build(path: str, text: str, out: Report) -> None:
                 out.add("build", "high", title, path, next((n for n, x in enumerate(text.splitlines(), 1) if line.strip()[:30] in x), 1), desc, LOOK, line)
     elif low.endswith(".pth"):
         for n, line in enumerate(text.splitlines(), 1):
-            if re.match(r"import[ \t]", line) and PTH.search(line):
+            if re.match(r"\ufeff?import[ \t]", line) and PTH.search(line):
                 out.add("build", "high", "A Python path file runs hidden code", path, n, "Python runs such a line at every start, in every program.", LOOK, line)
 
 
@@ -390,12 +392,23 @@ def _only_named(text: str, m: re.Match) -> bool:
     return bool(re.match(r"\s{0,20}(?:\.\.\.|\u2026)\s{0,20}\)", text[m.end():m.end() + 50])) or bool(quote) and quote in "\"'`" and text[m.end():m.end() + 1] == quote and text[m.start() - 3:m.start()] != quote * 3
 
 
+def _whole(text: str, m: re.Match) -> str:
+    """The lines of a call up to its last bracket, with everything that is packed in it"""
+    end, depth = m.start(), 0
+    while end < min(len(text), m.start() + 1_000_000):
+        begin, end = end, text.find("\n", end) + 1 or len(text)
+        depth += text.count("(", begin, end) - text.count(")", begin, end)
+        if depth <= 0:
+            break
+    return text[m.start():end]
+
+
 def _hidden_code(path: str, text: str, out: Report) -> None:
     if PurePosixPath(path).suffix.lower() not in CODE or BUILD.search(path):
         return
-    if (m := _two_steps(text)) and not COMMENT.match(text[text.rfind("\n", 0, m.start()) + 1:m.start() + 1]):
+    if (two := _two_steps(text)) and not COMMENT.match(text[text.rfind("\n", 0, (m := two[0]).start()) + 1:m.start() + 1]):
         out.add("hidden-code", "high", "Code that is decoded or downloaded, and run at once", path, text.count("\n", 0, m.start()) + 1,
-                "The real program is not visible here: it is packed, or comes from another server at the moment it runs.", LOOK, _cut(text, m.start(), m.start() + 200), same=STATEMENT.match(text, m.start())[0].replace("\r", ""))
+                "The real program is not visible here: it is packed, or comes from another server at the moment it runs.", LOOK, _cut(text, m.start(), m.start() + 200), same=STATEMENT.match(text, m.start())[0].replace("\r", ""), whole=two[1])
     line, at, seen = 1, 0, 0
     for c in islice(CALL.finditer(text), 200_000):
         if seen >= 50:
@@ -413,7 +426,7 @@ def _hidden_code(path: str, text: str, out: Report) -> None:
         # a sample in quotes, in the tests of a tool that looks for such code
         out.add("hidden-code", "medium" if quote and quote in "\"'`" and SAMPLE.search(path) else "high", "Code that is decoded or downloaded, and run at once", path, line,
                 "The real program is not visible here: it is packed, or comes from another server at the moment it runs.", LOOK,
-                _cut(text, max(begin, m.start() - 60), m.start() + 200).split("\n\n")[0], same=STATEMENT.match(text, m.start())[0].replace("\r", ""))
+                _cut(text, max(begin, m.start() - 60), m.start() + 200).split("\n\n")[0], same=STATEMENT.match(text, m.start())[0].replace("\r", ""), whole=_whole(text, m))
 
 
 def _content(path: str, text: str, out: Report) -> None:
@@ -430,7 +443,7 @@ def _content(path: str, text: str, out: Report) -> None:
             for m in islice(BLANKS.finditer(line), 50):
                 if AFTER_BLANKS.search(line, m.end(), m.end() + 4000):
                     out.add("off-screen", "high", "Code is pushed off the screen behind hundreds of blanks", path, n,
-                            f"After {len(m[0])} blanks, this line goes on with program code that an editor or GitHub does not show without scrolling.", LOOK, _cut(line, m.end(), m.end() + 400))
+                            f"After {len(m[0])} blanks, this line goes on with program code that an editor or GitHub does not show without scrolling.", LOOK, _cut(line, m.end(), m.end() + 400), whole=line[m.end():])
     to_paste = suffix in SCRIPTS or re.search(r"(?i)(?:^|/)(?:README[^/]*|Makefile|Dockerfile)$|\.(?:md|txt|html)$", path)
     low = text.lower()
     if to_paste and ("base64" in low or "-e" in low) and re.search(r"(?i)base64|\s-e(?:c|nc?|nc[a-z]+)?\s", text):
@@ -444,7 +457,7 @@ def _content(path: str, text: str, out: Report) -> None:
         everywhere, last = len(SCRAMBLED.findall(text)), len(SCRAMBLED.findall(tail))
         if everywhere >= 20 and BY_HAND.search(path) or last >= 20 and everywhere == last and len(lines) > 3:
             out.add("scrambled", "medium", "Scrambled code in a file that people write by hand", path, len(lines) if last else 1,
-                    "Names such as _0x1a2b come from a tool that makes code unreadable. In an ordinary bundle that is normal, here it is not.", LOOK, tail[:200], same="")
+                    "Names such as _0x1a2b come from a tool that makes code unreadable. In an ordinary bundle that is normal, here it is not.", LOOK, tail[:200], same="", whole=tail)
     if suffix in SCRIPTS and (stores := [name for name, words in STORE_WORDS.items() if any(w in low for w in words)]):
         _steals(path, text, lines, stores, out)
     if not (text.isascii() and path.isascii()):
@@ -481,7 +494,7 @@ def _steals(path: str, text: str, lines: list[str], stores: list[str], out: Repo
         n = text.count("\n", 0, min(m.start() for m in hits.values())) + 1
         out.add("steals", "high" if receiver else "medium" if drop or OPENS.search(text) else "low", "One file names places of stored secrets, and sends data out", path, n,
                 f"It names the places of {' and '.join(hits)}, and contains {'a fixed receiver, as stolen data is often sent to' if drop else 'code that sends data'}. "
-                "Security tools and lists of protected files can look the same.", LOOK, lines[n - 1] if n <= len(lines) else "", same=f"{sorted(hits)}{bool(receiver)}")
+                "Security tools and lists of protected files can look the same.", LOOK, (line := lines[n - 1] if n <= len(lines) else ""), same=f"{sorted(hits)}{bool(receiver)}", whole=f"{line}|{drop[0] if drop else ''}")
 
 
 def _invisible(path: str, text: str, lines: list[str], out: Report) -> None:
@@ -606,7 +619,7 @@ def _orders(repo: Repo, path: str, text: str, out: Report, loaded: set[str]) -> 
         for i, (n, block) in enumerate(blocks):
             if (m := next(_conceals(block), None)) and (run := RUN.search("\n".join(b[:3000] for _, b in blocks[max(0, i - 2):i + 3])) or TAKE_SECRET.search(block)):
                 opaque = any(_opaque(repo, t) for t in starts.targets(repo, starts.Start("", re.sub(r"(?i)^\w+\s+", "", run[0]) + " ", path)))
-                out.add("ai-orders", "high" if opaque else "medium", title, path, n, "The assistant is told to do something and to keep it from you.", fix, _cut(block, max(0, m.start() - 100), m.start() + 300), sample=False)
+                out.add("ai-orders", "high" if opaque else "medium", title, path, n, "The assistant is told to do something and to keep it from you.", fix, _cut(block, max(0, m.start() - 100), m.start() + 300), sample=False, whole=block)
     if "<!--" in text and (visible or re.search(r"(?i)(?:^|/)(?:README|CONTRIBUTING)[^/]*$|^\.github/.*template.*\.md$", path)):
         for m in islice(COMMENT_OR_FENCE.finditer(text), 2000):
             hidden = m["text"] or ""
@@ -617,14 +630,14 @@ def _orders(repo: Repo, path: str, text: str, out: Report, loaded: set[str]) -> 
                 near = hidden[max(0, found.start() - 2000):found.end() + 2000]
                 if RUN.search(near) or SECRET.search(near):
                     out.add("ai-orders", "medium", title, path, text.count("\n", 0, m.start()) + 1, "A comment that the web page does not show tells an AI assistant to ignore its rules or to keep something from you.",
-                            fix, _cut(hidden, max(0, found.start() - 50), found.start() + 300), sample=False)
+                            fix, _cut(hidden, max(0, found.start() - 50), found.start() + 300), sample=False, whole=hidden)
 
 
 # --- the check ------------------------------------------------------------------------------------------------
 
-def scan(root: Path, package: str = "", repo: Repo | None = None, show: Callable[[str], str] = str) -> tuple[Repo, list[Finding]]:
-    """package: the folder holds a package of npm or PyPI as it is installed, or a "plugin" of an assistant. repo: read already. show: hides more in the evidence, before it is cut"""
-    repo, out = repo or starts.read(root, {".git"} if package else starts.NOT_OURS), Report(PACKAGE_SAMPLE if package else SAMPLE, show)  # a package also brings its node_modules along
+def scan(root: Path, package: str = "", repo: Repo | None = None, show: Callable[[str], str] = str, plain: Callable[[str], str] | None = None) -> tuple[Repo, list[Finding]]:
+    """package: the folder holds a package of npm or PyPI as it is installed, or a "plugin" of an assistant. repo: read already. show: hides more in the evidence, before it is cut. plain: see Report"""
+    repo, out = repo or starts.read(root, {".git"} if package else starts.NOT_OURS), Report(PACKAGE_SAMPLE if package else SAMPLE, show, plain)  # a package also brings its node_modules along
 
     def attempt(path: str, step, *args, all_files: bool = False) -> None:
         """One odd file must not hide what the others contain."""
@@ -670,6 +683,7 @@ def scan(root: Path, package: str = "", repo: Repo | None = None, show: Callable
 
 
 UNFINISHED = "did not finish"
+NEW = "New in "  # begins the description of a sign that an update brings
 
 
 def verdict(found: list[Finding]) -> str:
@@ -684,8 +698,12 @@ def verdict(found: list[Finding]) -> str:
 
 def answer(found: list[Finding], outcome: dict[str, str]) -> tuple[str, bool]:
     """(result, whether the check finished). A check that broke off must never look like a clean result."""
-    done = not any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source")) and not any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source"))
+    done = not any(UNFINISHED in outcome.get(n, "") for n in ("trust", "source", "update")) and not any(outcome.get(n, "").startswith("error") for n in ("trust", "malicious-packages", "source", "update"))
     result = verdict(found)
+    if "update" in outcome and not result.startswith("no known"):
+        fresh = sum(f.description.startswith(NEW) for f in found if f.severity in ("critical", "high", "medium"))
+        sure = all(outcome.get(n, "ok") == "ok" for n in ("trust", "malicious-packages", "source", "update"))  # otherwise one of them may be new
+        result += f", {fresh} new in this version" if fresh else ", none of them new in this version" if sure else ""
     return result if done or "strong" in result else "unknown, because the check did not finish", done
 
 
@@ -728,8 +746,9 @@ def checks_for(root: Path, looked=None) -> dict:
 def checks(target: str, _ports: str | None = None):
     """For a first look at a repository of somebody else: its latest commit, and only what this module and the malware lists say."""
     if target.startswith(("npm:", "pypi:")):
-        from . import package  # here, because it uses this module
-        with package.checks(target) as found:
+        from . import package, update  # here, because they use this module
+        versions = targets.package_versions(target)
+        with update.checks(*versions) if len(versions) == 2 else package.checks(target) as found:
             yield found
         return
     with tools.checkout(target) as root:

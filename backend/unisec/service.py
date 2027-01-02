@@ -117,7 +117,7 @@ def create_trust_check(db: Session, actor: str, target: str, authorization: str)
         raise Problem("State who allowed reading it and why (at least 10 characters), for example: public package that I want to install")
     try:
         if target.startswith(("npm:", "pypi:")):
-            targets.package_name(target)
+            targets.package_versions(target)
         elif targets.is_git_url(target):
             targets.web_url(target)
         else:

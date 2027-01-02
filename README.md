@@ -85,6 +85,12 @@ Installing a package? Check the package itself, and whether it is what its publi
 unisec trust npm:some-package --authorization "Package that I want to install"     # or pypi:some-package
 ```
 
+Updating one? An honest package can turn bad in its next version, for example after somebody stole the account of its author. Name the version that you have and the one that you want (without the second, the latest), and see what is new: start scripts, packages, addresses, and things the program could not do before.
+
+```sh
+unisec trust npm:some-package@1.0.0..1.1.0 --authorization "Update that I want to install"
+```
+
 In the dashboard, paste the same address or name under **Trust check**.
 
 And what your AI assistants have installed already, on this computer:
@@ -239,7 +245,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
-| `unisec trust https://github.com/a/b --authorization "I want to use it"` | Signs of malicious code and token costs, before you install something. Also `npm:name`, `pypi:name`. Stores nothing |
+| `unisec trust https://github.com/a/b --authorization "I want to use it"` | Signs of malicious code and token costs, before you install something. Also `npm:name`, `pypi:name`, and `npm:name@1.0.0..1.1.0` for an update. Stores nothing |
 | `unisec ai-tools --authorization "My own computer"` | The plugins, skills and tool servers of your AI assistants. Sends nothing |
 | `unisec components 1 app.cdx.json` | Every package with its licence, as a standard list (SBOM) |
 | `unisec schedule 1 weekly` | Scan it by itself from now on |
