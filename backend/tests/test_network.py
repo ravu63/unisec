@@ -1,3 +1,5 @@
+import contextlib
+
 import httpx
 import pytest
 
@@ -64,3 +66,20 @@ def test_redis_cves_are_looked_up_under_both_vendors(monkeypatch):
     monkeypatch.setattr(network.intel, "nvd_lookup", lambda known: asked.extend(known) or [])
     network.cves([network.Service("h", "1.2.3.4", 6379, "redis", cpe="cpe:2.3:a:redis:redis:5.0.0:*:*:*:*:*:*:*")])
     assert [c.split(":")[3] for _, c in asked] == ["redis", "redislabs"]
+
+
+@pytest.mark.parametrize(("answers", "asked"), [([503, 200], 2), ([429, None, 200], 3), ([404], 1), ([503] * 4, 4), ([None] * 4, 4)])
+def test_nvd_that_refuses_is_asked_again(monkeypatch, answers, asked):
+    """None: the connection breaks."""
+    seen, waits = [], []
+
+    def answer(request):
+        seen.append(request.url)
+        if (status := answers[len(seen) - 1]) is None:
+            raise httpx.ReadTimeout("x")
+        return httpx.Response(status, json={"vulnerabilities": []})
+    monkeypatch.setattr(intel, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(intel.time, "sleep", waits.append)
+    with pytest.raises(httpx.HTTPError) if answers[-1] in (503, None) else contextlib.nullcontext():
+        assert intel.nvd_lookup([("a:80", "cpe:2.3:a:x:y:1:*:*:*:*:*:*:*")]) == []
+    assert (len(seen), waits) == (asked, [10, 30, 60][:asked - 1])

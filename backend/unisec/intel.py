@@ -136,6 +136,19 @@ def _system_finding(v: dict, cve: str, name: str, version: str, fixed: list[str]
         references=[f"https://osv.dev/vulnerability/{v['id']}"], dedup_key=f"image|{where}|{name}|{cve}")
 
 
+def _ask_nvd(c: httpx.Client, url: str, headers: dict) -> httpx.Response:
+    """NVD often refuses one question and answers the next, so a refusal is no reason to lose the whole check."""
+    for wait in (10, 30, 60, None):
+        try:
+            r = c.get(url, headers=headers)
+            if wait is None or r.status_code != 429 and r.status_code < 500:
+                return r
+        except httpx.TransportError:
+            if wait is None:
+                raise
+        time.sleep(wait)
+
+
 def nvd_lookup(services: list[tuple[str, str]]) -> list[Finding]:
     """services: (location, CPE 2.3 name including a version)"""
     out: list[Finding] = []
@@ -147,7 +160,7 @@ def nvd_lookup(services: list[tuple[str, str]]) -> list[Finding]:
         for i, (cpe, places) in enumerate(by_cpe.items()):
             if i:
                 time.sleep(0.7 if key else 6.5)  # NVD allows 5 requests per 30 s without a key
-            r = c.get(f"{NVD}?cpeName={cpe}&isVulnerable", headers={"apiKey": key} if key else {})
+            r = _ask_nvd(c, f"{NVD}?cpeName={cpe}&isVulnerable", {"apiKey": key} if key else {})
             if r.status_code == 404:
                 continue  # NVD does not know this product version
             r.raise_for_status()
