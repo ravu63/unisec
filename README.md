@@ -59,6 +59,32 @@ Measured on deliberately broken test targets, on GitHub's machines, through the 
 
 And one for the to-do list: a sample project with seven old packages had 124 known vulnerabilities. After following the plan, 8. Seven of those exist only in the newer version of one package, which is why the last step is always "scan again".
 
+## Before you trust a stranger's code
+
+New in 0.3.0. Found a repository, a plugin or a skill for your AI assistant? Send the inspector in first.
+
+```sh
+unisec trust https://github.com/somebody/project --authorization "Public repository that I want to use"
+```
+
+From a made-up sample project, shortened:
+
+```text
+high  The repository sends your AI tool's traffic to another server  .claude/settings.json:1
+high  A suspicious file starts by itself  scripts/setup.js:1
+   > Started by: npm install (postinstall) (package.json)
+high  Code that is decoded or downloaded, and run at once  scripts/setup.js:2
+
+Claude Code: about 450 to 670 tokens at the start of every session.
+Result: strong warning signs
+```
+
+- **What starts by itself:** install scripts, editor tasks, hooks, and whatever a plugin brings along.
+- **What looks wrong:** hidden code, theft of keys, traps for AI assistants, recorded malware.
+- **What it costs:** roughly how many tokens AI tools load from it, and settings that waste them.
+
+Nothing is run, nothing is stored. Tried on 92 well-known honest projects, none got "strong warning signs". The other way round there is no promise: clever malware hides, so the best answer is "no known warning signs", never "safe". [Know the limits](docs/scanners.md#can-this-repository-be-trusted).
+
 ## How it works
 
 <p align="center">
@@ -69,7 +95,7 @@ And one for the to-do list: a sample project with seven old packages had 124 kno
 |---|---|---|
 | **Web** | headers, cookies, TLS, exposed files, CORS, injected input, redirects, APIs that forget to ask for a login | Nuclei |
 | **Network** | open ports, clear-text services, databases without a login, CVEs by version | Nmap |
-| **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages; licences | Semgrep, Gitleaks, OSV-Scanner |
+| **Code** | Python, JavaScript/TypeScript, Java, Go; secrets, **also in old Git commits**; vulnerable packages; licences; **signs of malicious code** | Semgrep, Gitleaks, OSV-Scanner |
 | **Cloud** | Terraform, Docker, Kubernetes, outdated packages in finished images, a live AWS account (read-only) | Checkov |
 
 Every scan says which checks ran, which were skipped and which failed. A missing tool never looks like a clean result.
@@ -135,6 +161,8 @@ npm run dev
 
 </details>
 
+**Still on 0.2.0 or older? Please update.** 0.3.0 closes two security holes of unisec itself ([release notes](https://github.com/ravu63/unisec/releases/tag/v0.3.0)).
+
 **Updating:** take a backup of the database, get the new version, and start it. Your data is kept and updated by itself.
 
 ```sh
@@ -144,16 +172,6 @@ docker compose up -d --build
 ```
 
 With ready-made images, raise `UNISEC_VERSION` in `.env` instead of building.
-
-## Before you trust a stranger's code
-
-Found a repository, a plugin or a skill for your AI assistant? Look before you install.
-
-```sh
-unisec trust https://github.com/somebody/project --authorization "Public repository that I want to use"
-```
-
-It lists what would start by itself, and looks for hidden code, theft of keys, traps for AI assistants and recorded malware. It also estimates how many tokens AI tools load from it. Nothing is run. The answer is never "safe", only "no known warning signs": clever malware hides, so [know the limits](docs/scanners.md#can-this-repository-be-trusted).
 
 ## While you sleep
 
@@ -187,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: ravu63/unisec@main # better: a commit instead of main
+      - uses: ravu63/unisec@v0.3.0
         with:
           fail-on: high          # or critical, medium, low, none
           exclude: |
@@ -207,7 +225,7 @@ Everything the dashboard does, without the dashboard. In Docker, put `docker com
 | `unisec scan 1` | Scan it now |
 | `unisec scan 1 --fail-on high` | The same for a build pipeline: exit code 2 if something serious is open |
 | `unisec check . --base main --authorization "Our own repository"` | Only what is new compared with `main`. Stores nothing |
-| `unisec trust https://github.com/a/b --authorization "I want to use it"` | Signs of malicious code, before you install something |
+| `unisec trust https://github.com/a/b --authorization "I want to use it"` | Signs of malicious code and token costs, before you install something. Stores nothing |
 | `unisec components 1 app.cdx.json` | Every package with its licence, as a standard list (SBOM) |
 | `unisec schedule 1 weekly` | Scan it by itself from now on |
 | `unisec suggest 1` | What to do first |
@@ -228,6 +246,9 @@ It only reads. A website that changes when somebody reads it was already broken,
 
 **Nothing found. Am I safe?**
 You are safe from what it checks. It does not log in to your site, does not see links that only JavaScript creates, stops after 100 pages, and does not understand your business rules. A password reset that forgets to check the code looks fine to every scanner.
+
+**The trust check found nothing. Can I install it?**
+Then nobody left the usual traces. Try unknown projects without your keys anyway, in a container or a virtual machine.
 
 **Why does a website take so long?**
 About 8,000 polite requests, 25 per second. Impolite would be faster.
