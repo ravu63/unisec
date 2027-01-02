@@ -24,7 +24,7 @@ MAX_BODY = 500_000
 MAX_PARAMS = 30
 PAUSE = 0.05
 NOT_NOW = (429, 502, 503, 504)
-UA = "unisec/0.2 (authorised security scan)"
+UA = "unisec/0.3 (authorised security scan)"
 
 
 @dataclass

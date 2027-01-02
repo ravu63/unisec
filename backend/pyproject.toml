@@ -1,6 +1,6 @@
 [project]
 name = "unisec"
-version = "0.2.0"
+version = "0.3.0"
 description = "Unified vulnerability scanner for web, network, source code and cloud configuration"
 requires-python = ">=3.12"
 license = "MIT"

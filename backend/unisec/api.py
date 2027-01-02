@@ -25,7 +25,7 @@ async def lifespan(_app):
     stop.set()
 
 
-app = FastAPI(title="unisec", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="unisec", version="0.3.0", lifespan=lifespan)
 
 
 @app.exception_handler(Problem)

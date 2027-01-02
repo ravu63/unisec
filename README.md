@@ -102,7 +102,7 @@ Open <http://localhost:3000>. That was it.
 
 ```sh
 UNISEC_IMAGES=ghcr.io/ravu63/
-UNISEC_VERSION=0.2.0
+UNISEC_VERSION=0.3.0
 ```
 
 ```sh
